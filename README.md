@@ -1,4 +1,4 @@
-# 📚 AI Scraper API
+# AI Scraper API
 
 ![build](https://img.shields.io/badge/build-passing-brightgreen?style=flat-square)
 ![coverage](https://img.shields.io/badge/coverage-95%25-brightgreen?style=flat-square)
@@ -14,16 +14,16 @@
 
 ## ✨ Características
 
-- 🧠 **Aprendizaje automático de sitios** — detecta selectores CSS, patrones de URL y tipo de paginación sin configuración manual
-- 🌐 **Soporte multi-sitio** — funciona con la mayoría de sitios de novelas en español e inglés
-- 🔐 **Bypass de protecciones** — maneja Cloudflare, CAPTCHAs y sitios con renderizado JavaScript via Playwright
-- 💰 **Detección de capítulos de pago** — identifica capítulos premium/VIP antes de intentar leerlos
-- 📄 **Extracción de texto** — obtiene el contenido completo de cada capítulo con heurísticas de densidad de texto
-- 🗄️ **Base de conocimiento persistente** — guarda lo aprendido en `conocimiento_scraper.json` para visitas futuras
+-  **Aprendizaje automático de sitios** — detecta selectores CSS, patrones de URL y tipo de paginación sin configuración manual
+- **Soporte multi-sitio** — funciona con la mayoría de sitios de novelas en español e inglés
+- **Bypass de protecciones** — maneja Cloudflare, CAPTCHAs y sitios con renderizado JavaScript via Playwright
+-  **Detección de capítulos de pago** — identifica capítulos premium/VIP antes de intentar leerlos
+-  **Extracción de texto** — obtiene el contenido completo de cada capítulo con heurísticas de densidad de texto
+- **Base de conocimiento persistente** — guarda lo aprendido en `conocimiento_scraper.json` para visitas futuras
 
 ---
 
-## 🎯 Sitios con soporte especializado
+##  Sitios con soporte especializado
 
 | Sitio | Método | Notas |
 |-------|--------|-------|
@@ -34,7 +34,7 @@
 
 ---
 
-## 🚀 Inicio rápido
+## Inicio rápido
 
 ### Requisitos
 
@@ -78,7 +78,7 @@ docker run -p 8000:8000 scraper-api
 
 ---
 
-## 📡 Endpoints
+##  Endpoints
 
 ### `GET /`
 Estado general de la API.
@@ -180,7 +180,7 @@ curl "http://localhost:8000/debug?url=https://sitio-problematico.com/novela"
 
 ---
 
-## 🏗️ Arquitectura
+##  Arquitectura
 
 ```
 scraper-api/
@@ -220,7 +220,7 @@ URL → Normalización → ¿Sitio especial? ─── sí ──► Handler ded
 
 ---
 
-## 🔧 Cómo funciona el aprendizaje
+##  Cómo funciona el aprendizaje
 
 1. **Primera visita** a un sitio nuevo: Playwright renderiza la página completa.
 2. El `DetectorInteligente` analiza:
