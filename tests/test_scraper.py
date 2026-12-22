@@ -1,0 +1,79 @@
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from app.core.knowledge import BaseConocimiento, SitioAprendido
+from app.services.scraper_service import ScraperInteligente
+from app.utils.text_parser import obtener_dominio
+
+
+class PruebasScraper(TestCase):
+    def setUp(self):
+        carpeta = TemporaryDirectory()
+        self.addCleanup(carpeta.cleanup)
+        self.archivo = Path(carpeta.name) / "datos" / "sitios.sqlite3"
+        self.base = BaseConocimiento(self.archivo)
+        self.scraper = ScraperInteligente()
+        for modulo in ("scraper_service", "detector_service"):
+            cambio = patch(f"app.services.{modulo}.conocimiento", self.base)
+            cambio.start()
+            self.addCleanup(cambio.stop)
+
+    def test_dominio_con_w(self):
+        self.assertEqual(obtener_dominio("https://www.webnovel.com/a"), "webnovel.com")
+
+    @patch("app.services.scraper_service.obtener_html", return_value="<main>Vacío</main>")
+    def test_sin_capitulos(self, descarga):
+        resultado = self.scraper.extraer_capitulos("https://example.org/libro", 1)
+        descarga.assert_called_once()
+        self.assertEqual(resultado["confianza"], 0)
+        sitio = BaseConocimiento(self.archivo).obtener("example.org")
+        self.assertEqual((sitio.veces_usado, sitio.veces_exitoso), (1, 0))
+
+    @patch("app.services.scraper_service.obtener_html", return_value="<main></main>")
+    def test_paginacion_circular(self, descarga):
+        url = "https://example.org/libro"
+        with patch.object(self.scraper, "_obtener_siguiente_pagina", return_value=url), \
+             patch.object(self.scraper, "_extraer_capitulos_soup", return_value=[{"url": url + "/1"}]):
+            resultado = self.scraper._extraer_con_conocimiento(url, SitioAprendido("example.org"), 5)
+        descarga.assert_called_once()
+        self.assertEqual(resultado["confianza"], 1)
+
+    def test_escrituras_concurrentes(self):
+        sitio = SitioAprendido("example.org")
+        with ThreadPoolExecutor(4) as grupo:
+            list(grupo.map(lambda ok: self.base.registrar_resultado(sitio, ok), [True, False] * 5))
+        guardado = BaseConocimiento(self.archivo).obtener(sitio.dominio)
+        self.assertEqual((guardado.veces_usado, guardado.veces_exitoso), (10, 5))
+
+    def test_fallo_de_guardado_conserva_archivo(self):
+        sitio = SitioAprendido("example.org")
+        self.base.registrar_resultado(sitio, True)
+        anterior = self.archivo.read_bytes()
+        with patch("app.core.knowledge.json.dumps", side_effect=ValueError), self.assertRaises(ValueError):
+            self.base.registrar_resultado(sitio, False)
+        self.assertEqual(self.archivo.read_bytes(), anterior)
+        self.assertEqual(self.base.obtener(sitio.dominio).veces_usado, 1)
+
+    def test_importar_json(self):
+        anterior = self.archivo.parent / "sitios.json"
+        anterior.write_text('{"example.org":{"dominio":"example.org","veces_usado":7}}')
+        with patch.dict("os.environ", CONOCIMIENTO_PATH=str(anterior), CONOCIMIENTO_DB=str(self.archivo)):
+            base = BaseConocimiento()
+            sitio = base.obtener("example.org")
+            self.assertEqual(sitio.veces_usado, 7)
+            base.registrar_resultado(sitio, True)
+            self.assertEqual(BaseConocimiento().obtener("example.org").veces_usado, 8)
+
+    @patch("app.services.scraper_service.obtener_html")
+    def test_indice_y_texto(self, descarga):
+        descarga.side_effect = [
+            '<main><a href="/chapter-1">Capítulo 1</a><a href="/chapter-1">Capítulo 1</a></main>',
+            "<article>" + "Un capítulo de ejemplo. " * 25 + "</article>",
+        ]
+        datos = self.scraper.extraer_capitulos("https://example.org/libro", 1, True, 1)
+        self.assertEqual(datos["total"], 1)
+        self.assertEqual(datos["capitulos"][0]["url"], "https://example.org/chapter-1")
+        self.assertIn("Un capítulo", datos["capitulos"][0]["contenido"])

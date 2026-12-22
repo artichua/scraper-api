@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+from app.utils.browser import cerrar_navegador
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.endpoints import router
@@ -7,7 +9,15 @@ import logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("scraper-inteligente")
 
-app = FastAPI(title="AI Scraper", version="6.0")
+@asynccontextmanager
+async def lifespan(app):
+    try:
+        yield
+    finally:
+        cerrar_navegador()
+
+
+app = FastAPI(title="AI Scraper", version="6.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

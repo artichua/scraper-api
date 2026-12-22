@@ -146,8 +146,8 @@ class DetectorInteligente:
         else:
             return elemento.name
     
-    def aprender_de_sitio(self, url: str, html: str, exito: bool = True) -> SitioAprendido:
-        """Aprende de un sitio y guarda el conocimiento"""
+    def aprender_de_sitio(self, url: str, html: str) -> SitioAprendido:
+        """Prepara el aprendizaje para guardarlo al finalizar la extracción"""
         dominio = obtener_dominio(url)
         soup = BeautifulSoup(html, "html.parser")
         
@@ -161,7 +161,7 @@ class DetectorInteligente:
             mejor_selector = max(analisis["selectores_probables"], key=lambda x: x["confianza"])
             if mejor_selector["confianza"] > sitio.confianza:
                 sitio.selector_contenido = mejor_selector["selector"]
-                sitio.confianza = mejor_selector["confianza"]
+
         
         if analisis["patrones_url"]:
             mejor_patron = max(analisis["patrones_url"], key=lambda x: x["confianza"])
@@ -177,8 +177,5 @@ class DetectorInteligente:
             sitio.ejemplos_urls.append(url)
             if len(sitio.ejemplos_urls) > 10:
                 sitio.ejemplos_urls.pop(0)
-        
-        sitio.actualizar_confianza(exito)
-        conocimiento.guardar_aprendizaje(dominio, sitio)
         
         return sitio

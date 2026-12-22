@@ -40,7 +40,7 @@ def base_origen(url: str) -> str:
     return f"{p.scheme}://{p.netloc}"
 
 def obtener_dominio(url: str) -> str:
-    hostname = (urlparse(url).hostname or "").lstrip("www.")
+    hostname = (urlparse(url).hostname or "").removeprefix("www.")
     partes = hostname.split(".")
     if len(partes) >= 2:
         sufijo = partes[-2]

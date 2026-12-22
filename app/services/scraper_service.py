@@ -7,6 +7,7 @@ from bs4 import BeautifulSoup
 from app.core.knowledge import conocimiento, SitioAprendido
 from app.services.detector_service import DetectorInteligente
 from app.utils.browser import obtener_html
+from app.utils.network import descargar
 from app.utils.text_parser import base_origen, obtener_dominio, encontrar_mejor_contenedor_texto, es_basura
 
 logger = logging.getLogger("scraper-inteligente")
@@ -15,7 +16,7 @@ def extraer_texto_dinamico(url: str, dominio: str, forzar_pw: bool = False) -> d
     try:
         html = obtener_html(url, forzar_playwright=forzar_pw, sitio=dominio)
     except Exception as e:
-        return {"url": url, "acceso": "bloqueado", "mensaje": f"Error: {e}"}
+        return {"url": url, "acceso": "bloqueado", "mensaje": "No se pudo descargar el capítulo"}
     
     if not html:
         return {"url": url, "acceso": "bloqueado", "mensaje": "No se pudo obtener el HTML (posible bloqueo)"}
@@ -62,15 +63,15 @@ class ScraperInteligente:
         sitio_conocido = conocimiento.obtener(dominio)
 
         # Soporte especial para webnovel.com: usar su API JSON de capítulos
-        if "webnovel.com" in url:
+        resultado = None
+        if dominio == "webnovel.com":
             resultado = self._extraer_webnovel(url, max_paginas)
-            if resultado:
-                return resultado
-
-        if sitio_conocido and sitio_conocido.confianza > 0.5:
-            resultado = self._extraer_con_conocimiento(url, sitio_conocido, max_paginas)
-        else:
-            resultado = self._extraer_y_aprender(url, max_paginas)
+        if resultado is None:
+            if sitio_conocido and sitio_conocido.confianza > 0.5:
+                resultado = self._extraer_con_conocimiento(url, sitio_conocido, max_paginas)
+            else:
+                resultado = self._extraer_y_aprender(url, max_paginas)
+        resultado.setdefault("capitulos", [])
             
         if extraer_texto and resultado.get("capitulos"):
             count = 0
@@ -88,21 +89,22 @@ class ScraperInteligente:
                     else:
                         cap["contenido_error"] = contenido_res.get("mensaje")
                 except Exception as e:
-                    cap["contenido_error"] = str(e)
+                    cap["contenido_error"] = "Error al obtener el capítulo"
                 count += 1
                 
         return resultado
     
-    def _extraer_con_conocimiento(self, url: str, sitio: SitioAprendido, max_paginas: int) -> Dict:
+    def _extraer_con_conocimiento(self, url: str, sitio: SitioAprendido, max_paginas: int, html_inicial: Optional[str] = None) -> Dict:
         logger.info(f"Usando conocimiento previo para {sitio.dominio} (confianza: {sitio.confianza:.2f})")
         
         todos_capitulos = []
         vistos = set()
         
         forzar_pw = sitio.requiere_playwright
-        html = obtener_html(url, forzar_playwright=forzar_pw, sitio=sitio.dominio)
+        html = html_inicial or obtener_html(url, forzar_playwright=forzar_pw, sitio=sitio.dominio)
         if not html:
-             return {"total": 0, "error": "No se pudo obtener la URL principal, posible bloqueo persistente"}
+            conocimiento.registrar_resultado(sitio, False)
+            return {"total": 0, "error": "No se pudo obtener la URL principal, posible bloqueo persistente"}
         
         soup = BeautifulSoup(html, "html.parser")
         
@@ -121,12 +123,14 @@ class ScraperInteligente:
                     vistos.add(cap["url"])
                     todos_capitulos.append(cap)
         elif sitio.tipo_paginacion != "ninguno":
+            paginas_vistas = {url}
             pagina_actual = url
             for _ in range(max_paginas - 1):
                 siguiente = self._obtener_siguiente_pagina(soup, pagina_actual, sitio)
-                if not siguiente or siguiente in vistos:
+                if not siguiente or siguiente in paginas_vistas or siguiente in vistos:
                     break
                 
+                paginas_vistas.add(siguiente)
                 html = obtener_html(siguiente, forzar_playwright=forzar_pw, sitio=sitio.dominio)
                 if not html: break
                 soup = BeautifulSoup(html, "html.parser")
@@ -143,14 +147,15 @@ class ScraperInteligente:
                     break
                 pagina_actual = siguiente
         
-        sitio.actualizar_confianza(len(todos_capitulos) > 0)
-        conocimiento.guardar()
+        confianza = conocimiento.registrar_resultado(
+            sitio, bool(todos_capitulos), aprendido=html_inicial is not None
+        )
         
         return {
             "total": len(todos_capitulos),
             "capitulos": todos_capitulos,
             "aprendido_de": sitio.dominio,
-            "confianza": sitio.confianza
+            "confianza": confianza
         }
     
     def _extraer_y_aprender(self, url: str, max_paginas: int) -> Dict:
@@ -160,8 +165,8 @@ class ScraperInteligente:
         if not html:
              return {"total": 0, "error": "No se pudo obtener la URL principal para aprender, posible bloqueo persistente"}
         
-        sitio = self.detector.aprender_de_sitio(url, html, exito=True)
-        return self._extraer_con_conocimiento(url, sitio, max_paginas)
+        sitio = self.detector.aprender_de_sitio(url, html)
+        return self._extraer_con_conocimiento(url, sitio, max_paginas, html_inicial=html)
     
     def _es_capitulo_paga(self, elemento_a) -> bool:
         """Determina si un capítulo requiere pago verificando íconos, texto o clases"""
@@ -289,7 +294,6 @@ class ScraperInteligente:
         Extrae capítulos de webnovel.com usando su API interna JSON.
         Endpoint: /go/pcm/novel/chapter-list?bookId={id}&pageIndex={n}&pageSize=100
         """
-        import requests
         from urllib.parse import urlparse, unquote
 
         # Extraer el book ID desde la URL (último segmento numérico)
@@ -328,7 +332,7 @@ class ScraperInteligente:
             )
             logger.info(f"webnovel API: {api_url}")
             try:
-                r = requests.get(api_url, headers=headers, timeout=15)
+                r = descargar(api_url, headers=headers, timeout=15)
                 if r.status_code != 200:
                     logger.warning(f"webnovel API respondió {r.status_code}")
                     break
@@ -429,8 +433,7 @@ class ScraperInteligente:
             logger.info(f"Consultando catálogo paginado: {api_url}")
 
             try:
-                import requests
-                r = requests.get(api_url, headers={
+                r = descargar(api_url, headers={
                     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36",
                     "Accept": "application/json, text/html, */*",
                     "Referer": url_libro,
@@ -456,7 +459,7 @@ class ScraperInteligente:
                     for item in items:
                         cap_url = item.get("url") or item.get("link") or item.get("href", "")
                         if cap_url and not cap_url.startswith("http"):
-                            cap_url = base + cap_url
+                            cap_url = urljoin(base + "/", cap_url)
                         titulo = item.get("titulo") or item.get("title") or item.get("name", cap_url)
                         if cap_url and cap_url not in vistos:
                             vistos.add(cap_url)

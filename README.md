@@ -1,7 +1,5 @@
 # AI Scraper API
 
-![build](https://img.shields.io/badge/build-passing-brightgreen?style=flat-square)
-![coverage](https://img.shields.io/badge/coverage-95%25-brightgreen?style=flat-square)
 ![python](https://img.shields.io/badge/python-3.11+-blue?style=flat-square&logo=python&logoColor=white)
 ![fastapi](https://img.shields.io/badge/FastAPI-0.100+-teal?style=flat-square&logo=fastapi&logoColor=white)
 ![playwright](https://img.shields.io/badge/Playwright-enabled-orange?style=flat-square&logo=playwright&logoColor=white)
@@ -15,11 +13,11 @@
 ## ✨ Características
 
 -  **Aprendizaje automático de sitios** — detecta selectores CSS, patrones de URL y tipo de paginación sin configuración manual
-- **Soporte multi-sitio** — funciona con la mayoría de sitios de novelas en español e inglés
-- **Bypass de protecciones** — maneja Cloudflare, CAPTCHAs y sitios con renderizado JavaScript via Playwright
+- **Soporte multi-sitio** — busca patrones comunes en sitios de novelas en español e inglés
+- **Renderizado JavaScript** con Chromium en contextos aislados
 -  **Detección de capítulos de pago** — identifica capítulos premium/VIP antes de intentar leerlos
 -  **Extracción de texto** — obtiene el contenido completo de cada capítulo con heurísticas de densidad de texto
-- **Base de conocimiento persistente** — guarda lo aprendido en `conocimiento_scraper.json` para visitas futuras
+- **Base de conocimiento persistente** — guarda lo aprendido en SQLite para visitas futuras
 
 ---
 
@@ -73,7 +71,7 @@ El servidor estará disponible en `http://localhost:8000`
 docker build -t scraper-api .
 
 # Ejecutar contenedor
-docker run -p 8000:8000 scraper-api
+docker run -p 8000:8000 -v scraper-datos:/datos -e CONOCIMIENTO_DB=/datos/sitios.sqlite3 scraper-api
 ```
 
 ---
@@ -102,9 +100,9 @@ Lista los capítulos de un libro dado su URL.
 | Parámetro | Tipo | Default | Descripción |
 |-----------|------|---------|-------------|
 | `url` | `string` | requerido | URL del libro o índice de capítulos |
-| `max_paginas` | `int` | `10` | Máximo de páginas de capítulos a recorrer |
+| `max_paginas` | `int` | `10` | Entre 1 y 20 páginas por recorrido |
 | `extraer_texto` | `bool` | `false` | Si `true`, extrae el texto de los primeros capítulos |
-| `max_textos` | `int` | `3` | Cuántos capítulos extraer cuando `extraer_texto=true` |
+| `max_textos` | `int` | `3` | Entre 1 y 10 intentos cuando `extraer_texto=true` |
 
 **Ejemplo:**
 
@@ -199,7 +197,7 @@ scraper-api/
 ├── run.py                      # Punto de entrada
 ├── requirements.txt
 ├── Dockerfile
-└── conocimiento_scraper.json   # Base de conocimiento (generado en runtime)
+└── conocimiento_scraper.json   # Datos anteriores para importación opcional
 ```
 
 ### Flujo de extracción
@@ -227,27 +225,59 @@ URL → Normalización → ¿Sitio especial? ─── sí ──► Handler ded
    - Selectores CSS con mayor densidad de texto
    - Patrones de URL de los capítulos detectados
    - Tipo de paginación (botón "siguiente", URL `/page/N`, etc.)
-3. El conocimiento se guarda en `conocimiento_scraper.json` con un score de confianza.
+3. El conocimiento se guarda en SQLite con un score de confianza.
 4. **Visitas siguientes**: se usa el conocimiento guardado — más rápido, sin Playwright si no es necesario.
 
 ---
 
-## 🛡️ Manejo de protecciones
+## Integración con una app de lectura
 
-| Protección | Estrategia |
-|------------|------------|
-| Cloudflare básico | User-Agent real + headers de navegador |
-| Cloudflare Turnstile | Playwright + espera activa hasta que desaparezca el challenge |
-| Renderizado JS | Playwright headless con `playwright-stealth` |
-| APIs bloqueadas (403) | Playwright como fallback automático |
+Consulta los esquemas de respuesta en [Swagger](http://localhost:8000/docs) o usa `/openapi.json` para generar un cliente. El usuario proporciona la URL pública del libro. La aplicación puede pedir el índice primero y cargar el capítulo seleccionado al tocarlo.
 
----
+```js
+async function consultar(base, ruta, parametros) {
+  const destino = new URL(ruta, base)
+  destino.search = new URLSearchParams(parametros)
+  const respuesta = await fetch(destino)
+  if (!respuesta.ok) throw new Error("HTTP " + respuesta.status)
+  return respuesta.json()
+}
 
-## 📝 Variables de entorno
+async function listar(base, url) {
+  const indice = await consultar(base, "/capitulos/inteligente", { url, max_paginas: 3 })
+  if (indice.error) throw new Error(indice.error)
+  return indice.capitulos
+}
 
-No se requieren variables de entorno por defecto. El servidor arranca en `0.0.0.0:8000`.
+async function leer(base, capitulo) {
+  if (capitulo.es_paga) return { mensaje: "Requiere acceso en el sitio original" }
+  const datos = await consultar(base, "/leer", { url: capitulo.url })
+  if (datos.acceso === "libre") return { texto: datos.contenido }
+  return { mensaje: datos.mensaje }
+}
+```
 
----
+- Muestra el contenido como texto plano y conserva los saltos de línea. Guarda los favoritos y la posición de lectura en la app.
+- Un índice vacío sin `error` indica que el detector no identificó capítulos. El total cuenta los enlaces encontrados durante el recorrido. Puede ser parcial.
+- Con `extraer_texto=true` cada elemento puede incluir `contenido` o `contenido_error`. La marca `es_paga` es orientativa. Su ausencia no garantiza acceso.
+- HTTP 422 indica parámetros inválidos o un destino no admitido. Ante 429 espera el intervalo de `Retry-After`. Un 502 indica un fallo al procesar la fuente. Con HTTP 200 comprueba también `error` o `acceso`.
+- `GET /metricas` muestra solicitudes, éxitos y duración media por ruta y dominio para los últimos 500 pares usados en cada proceso. Los contadores se reinician al reiniciar el proceso.
+
+## Operación
+
+Cada proceso admite cuatro extracciones simultáneas y reutiliza un Chromium con un contexto nuevo por página. La caché conserva hasta 32 documentos de hasta 500 000 caracteres durante 60 segundos. Se permiten peticiones HTTP y HTTPS a destinos públicos en sus puertos estándar. Cada descarga admite hasta 5 MB descomprimidos. Los sitios que requieren sesión, recursos no admitidos o interacción pueden devolver resultados incompletos.
+
+La API no tiene autenticación. Antes de exponerla a internet, restringe el acceso a diagnóstico, métricas y conocimiento, configura los orígenes CORS de tu app y limita el tráfico saliente en el despliegue. Evita enviar URLs con secretos.
+
+SQLite usa por defecto `/tmp/conocimiento_scraper.sqlite3`. Configura `CONOCIMIENTO_DB` en un volumen persistente para conservar los datos al reemplazar el contenedor. Si la tabla está vacía se importa el JSON indicado por `CONOCIMIENTO_PATH` (por defecto `/tmp/conocimiento_scraper.json`). El original queda intacto. Para importar el archivo del repositorio en local, inicia con `CONOCIMIENTO_PATH=./conocimiento_scraper.json python run.py`.
+
+## Pruebas
+
+```bash
+python -B -m unittest discover -s tests
+# Con Chromium instalado
+PRUEBA_CHROMIUM=1 python -B -m unittest discover -s tests
+```
 
 ## 👤 Autor
 

@@ -1,5 +1,6 @@
-from fastapi import APIRouter, HTTPException, Query
-from typing import Optional
+from app.api.models import Indice, Lectura
+from fastapi import APIRouter, Query
+from app.core.monitor import ejecutar, metricas
 
 from app.core.knowledge import conocimiento
 from app.services.scraper_service import scraper_inteligente, extraer_texto_dinamico
@@ -18,32 +19,37 @@ def inicio():
         "estado": "activo",
         "version": "6.0.0-clean",
         "tipo": "scraper inteligente (clean architecture)",
-        "sitios_aprendidos": len(conocimiento.sitios),
+        "sitios_aprendidos": len(conocimiento.listar()),
         "endpoints": {
             "listar_capitulos_inteligente": "GET /capitulos/inteligente?url=<url>&extraer_texto=true",
             "conocimiento": "GET /conocimiento",
             "leer_capitulo": "GET /leer?url=<url>",
+            "metricas": "GET /metricas",
             "debug": "GET /debug?url=<url>",
         }
     }
 
-@router.get("/capitulos/inteligente")
+@router.get("/capitulos/inteligente", response_model=Indice, response_model_exclude_unset=True)
 def listar_capitulos_inteligente(
     url: str, 
-    max_paginas: int = 10, 
+    max_paginas: int = Query(10, ge=1, le=20),
     extraer_texto: bool = Query(False, description="Extraer texto de los primeros capítulos"), 
-    max_textos: int = Query(3, description="Máximo de capítulos a extraer texto completo")
+    max_textos: int = Query(3, ge=1, le=10, description="Máximo de capítulos a extraer texto completo")
 ):
-    try:
-        resultado = scraper_inteligente.extraer_capitulos(url, max_paginas, extraer_texto, max_textos)
-        return resultado
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
+    return ejecutar("capitulos", url, scraper_inteligente.extraer_capitulos,
+                    max_paginas, extraer_texto, max_textos)
+
+
+@router.get("/metricas")
+def ver_metricas():
+    return metricas()
+
 
 @router.get("/conocimiento")
 def ver_conocimiento():
+    sitios = conocimiento.listar()
     return {
-        "total_sitios_aprendidos": len(conocimiento.sitios),
+        "total_sitios_aprendidos": len(sitios),
         "sitios": [
             {
                 "dominio": s.dominio,
@@ -54,14 +60,18 @@ def ver_conocimiento():
                 "confianza": s.confianza,
                 "veces_usado": s.veces_usado,
                 "veces_exitoso": s.veces_exitoso,
-                "ejemplos": s.ejemplos_urls[:3]
+                "ejemplos": [u.split("?")[0].split("#")[0] for u in s.ejemplos_urls[:3]]
             }
-            for s in conocimiento.sitios.values()
+            for s in sitios
         ]
     }
 
-@router.get("/leer")
+@router.get("/leer", response_model=Lectura, response_model_exclude_unset=True)
 def leer_capitulo(url: str):
+    return ejecutar("leer", url, _leer)
+
+
+def _leer(url):
     sitio = obtener_dominio(url)
     regla = SITE_RULES.get(sitio, {})
     forzar_pw = regla.get("requiere_playwright", False)
@@ -73,14 +83,14 @@ def leer_capitulo(url: str):
 
 @router.get("/debug")
 def debug(url: str):
+    return ejecutar("debug", url, _debug)
+
+
+def _debug(url):
     sitio = obtener_dominio(url)
     regla = SITE_RULES.get(sitio, {})
     
-    try:
-        html = obtener_html(url, forzar_playwright=regla.get("requiere_playwright", False), sitio=sitio)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-        
+    html = obtener_html(url, forzar_playwright=regla.get("requiere_playwright", False), sitio=sitio)
     if not html:
         return {"error": "HTML bloqueado o nulo"}
     
