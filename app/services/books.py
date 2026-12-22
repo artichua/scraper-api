@@ -5,7 +5,8 @@ from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 from app.utils.browser import obtener_html
-from app.utils.network import descargar
+from app.utils.network import descargar, AGENTE
+from app.utils.language import idioma
 
 
 def ficha(url):
@@ -16,7 +17,8 @@ def ficha(url):
 
     def leer(selector):
         tag = soup.select_one(selector)
-        return (tag.get("content") or tag.get_text(" ", strip=True)) if tag else None
+        if tag:
+            return tag.get("content") or tag.get("data-src") or tag.get("src") or tag.get_text(" ", strip=True)
 
     libro = {}
     for script in soup.select('script[type="application/ld+json"]'):
@@ -29,7 +31,10 @@ def ficha(url):
             if isinstance(obj, dict):
                 if isinstance(obj.get("@graph"), list):
                     elementos.extend(obj["@graph"])
-                if obj.get("@type") in ("Book", "Novel", "CreativeWorkSeries"):
+                tipos = obj.get("@type", [])
+                if isinstance(tipos, str):
+                    tipos = [tipos]
+                if isinstance(tipos, list) and any(t in ("Book", "Novel", "CreativeWorkSeries", "Audiobook") for t in tipos):
                     libro = obj
                     break
         if libro:
@@ -42,32 +47,46 @@ def ficha(url):
         return [v.strip() for v in valores if isinstance(v, str) and v.strip()]
 
     imagen = libro.get("image") or leer('meta[property="og:image"]') or leer('meta[name="twitter:image"]')
+    imagen = imagen or leer("img[itemprop=image], .cover img, .book-cover img, .summary_image img, #product_gallery img")
     if isinstance(imagen, list):
         imagen = next(iter(imagen), None)
     if isinstance(imagen, dict):
-        imagen = imagen.get("url")
+        imagen = imagen.get("url") or imagen.get("contentUrl")
     portada = urljoin(url, imagen) if isinstance(imagen, str) and imagen else None
     if portada and urlsplit(portada).scheme not in ("https", "http"):
         portada = None
-    generos = nombres(libro.get("genre") or leer('[itemprop="genre"], .genres, .generos'))
-    autor = nombres(libro.get("author") or leer('meta[name="dc.creator"], meta[name="author"], [itemprop="author"], .author, .autor'))
+    generos = nombres(libro.get("genre") or [
+        t.get("content") or t.get_text(" ", strip=True)
+        for t in soup.select('[itemprop="genre"], .genres a, .genres-content a, meta[name="dc.subject"], meta[property="book:tag"]')
+    ] or leer(".genres,.generos"))
+    autor = nombres(libro.get("author") or leer('meta[name="dc.creator"], meta[name="author"], meta[property="book:author"], [itemprop="author"], .author, .autor, .author-content, .work-title .authors'))
     total = str(libro.get("numberOfChapters") or leer('[itemprop="numberOfChapters"]') or "")
+    def campo(clave, selector):
+        valores = nombres(libro.get(clave)) or nombres(leer(selector))
+        return valores[0] if valores else None
+
+    resumen = campo("description", 'meta[property="og:description"], meta[name="description"], meta[name="twitter:description"]')
+    resumen = resumen or leer(".synopsis, .sinopsis, [itemprop=description], .summary__content, #product_description + p")
+    declarado = libro.get("inLanguage") or leer('meta[name="dc.language"], [itemprop=inLanguage]')
+    muestra = resumen or soup.get_text(" ", strip=True)[:5000]
     return {
         "url": url,
-        "titulo": libro.get("name") or leer('meta[name="dc.title"], meta[property="og:title"]') or leer("h1") or leer("title") or url,
+        "isbn": campo("isbn", '[itemprop=isbn], meta[property="book:isbn"]'),
+        "editorial": campo("publisher", '[itemprop=publisher], meta[name="dc.publisher"]'),
+        "fecha_publicacion": campo("datePublished", '[itemprop=datePublished], meta[property="book:release_date"]'),
+        "titulo": campo("name", 'meta[name="dc.title"], meta[property="og:title"], meta[name="twitter:title"]') or leer("h1") or leer("title") or url,
         "autor": ", ".join(autor) or None,
         "portada": portada,
-        "sinopsis": libro.get("description") or leer('meta[property="og:description"], meta[name="description"]')
-                    or leer(".synopsis, .sinopsis, [itemprop=description]"),
-        "generos": [g.strip() for valor in generos for g in re.split("[,;]", valor) if g.strip()],
-        "idioma": libro.get("inLanguage") or leer('meta[name="dc.language"]') or (soup.html and soup.html.get("lang")),
-        "estado": libro.get("creativeWorkStatus") or leer(".status, .estado"),
+        "sinopsis": resumen,
+        "generos": list(dict.fromkeys(g.strip() for valor in generos for g in re.split("[,;]", valor) if g.strip())),
+        "idioma": idioma(muestra, declarado) or idioma("", soup.html and soup.html.get("lang")),
+        "estado": campo("creativeWorkStatus", ".status, .estado"),
         "total_capitulos": int(total) if re.fullmatch(r"[0-9]{1,9}", total) else None,
     }
 
 
 def buscar_publicos(url):
-    respuesta = descargar(url, {"Accept": "application/json"})
+    respuesta = descargar(url, {"Accept": "application/json", "User-Agent": AGENTE}, timeout=15)
     if respuesta.status_code != 200:
         raise ValueError("Catálogo no disponible")
     datos = respuesta.json()

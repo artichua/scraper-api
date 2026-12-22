@@ -1,7 +1,7 @@
 import re
 import logging
 from typing import Dict, List, Optional
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit, unquote
 from bs4 import BeautifulSoup
 
 from app.core.knowledge import conocimiento, SitioAprendido
@@ -9,48 +9,22 @@ from app.services.detector_service import DetectorInteligente
 from app.services import gutenberg
 from app.utils.browser import obtener_html
 from app.utils.network import descargar
-from app.utils.text_parser import base_origen, obtener_dominio, encontrar_mejor_contenedor_texto, es_basura
+from app.utils.text_parser import obtener_dominio
+from app.services.chapters import organizar, CAP
+from app.services.reading import leer_paginas
+from app.utils.language import idioma
 
 logger = logging.getLogger("scraper-inteligente")
 
-def extraer_texto_dinamico(url: str, dominio: str, forzar_pw: bool = False) -> dict:
+def extraer_texto_dinamico(url: str, dominio: str, forzar_pw: bool = False, max_paginas: int = 5) -> dict:
     if gutenberg.es_libro(url):
-        return gutenberg.leer(url)
-    try:
-        html = obtener_html(url, forzar_playwright=forzar_pw, sitio=dominio)
-    except Exception as e:
-        return {"url": url, "acceso": "bloqueado", "mensaje": "No se pudo descargar el capítulo"}
-    
-    if not html:
-        return {"url": url, "acceso": "bloqueado", "mensaje": "No se pudo obtener el HTML (posible bloqueo)"}
-        
-    soup = BeautifulSoup(html, "html.parser")
-    
-    # Eliminar basura
-    for sel in ["script", "style", "nav", "header", "footer", "aside", ".comments", "#comments", ".sidebar", ".navigation", "#navigation", ".footer", "#footer", ".header", "#header", ".menu", "#menu", ".top-bar", ".bottom-bar"]:
-        for tag in soup.select(sel):
-            tag.decompose()
-            
-    mejor_elemento = encontrar_mejor_contenedor_texto(soup)
-                
-    if mejor_elemento:
-        texto = mejor_elemento.get_text(separator="\n")
-        lineas = []
-        for linea in texto.splitlines():
-            t = re.sub(r'\s+', ' ', linea).strip()
-            if t and not es_basura(t) and len(t) > 5:
-                lineas.append(t)
-        
-        contenido = "\n\n".join(lineas)
-        if len(contenido) > 100:
-            return {"url": url, "acceso": "libre", "contenido": contenido}
-            
-    return {
-        "url": url,
-        "acceso": "bloqueado",
-        "mensaje": "No se encontró contenido",
-        "contenido_visible": soup.get_text()[:1000]
-    }
+        datos = gutenberg.leer(url)
+        if datos.get("contenido"):
+            datos.update(idioma=idioma(datos["contenido"]), paginas=1, parcial=False)
+        return datos
+    return leer_paginas(url, lambda u: obtener_html(u, forzar_playwright=forzar_pw, sitio=dominio),
+                        max_paginas)
+
 
 class ScraperInteligente:
     """Scraper que usa aprendizaje automático y mejora con el tiempo"""
@@ -77,6 +51,7 @@ class ScraperInteligente:
             else:
                 resultado = self._extraer_y_aprender(url, max_paginas)
         resultado.setdefault("capitulos", [])
+        organizar(resultado)
             
         if extraer_texto and resultado.get("capitulos"):
             count = 0
@@ -91,9 +66,12 @@ class ScraperInteligente:
                     contenido_res = extraer_texto_dinamico(cap["url"], dominio, sitio_conocido.requiere_playwright if sitio_conocido else False)
                     if contenido_res.get("acceso") == "libre":
                         cap["contenido"] = contenido_res.get("contenido")
+                        for campo in ("idioma", "paginas", "parcial"):
+                            if campo in contenido_res:
+                                cap[campo] = contenido_res[campo]
                     else:
                         cap["contenido_error"] = contenido_res.get("mensaje")
-                except Exception as e:
+                except Exception:
                     cap["contenido_error"] = "Error al obtener el capítulo"
                 count += 1
                 
@@ -103,6 +81,7 @@ class ScraperInteligente:
         logger.info(f"Usando conocimiento previo para {sitio.dominio} (confianza: {sitio.confianza:.2f})")
         
         todos_capitulos = []
+        duplicados = 0
         vistos = set()
         
         forzar_pw = sitio.requiere_playwright
@@ -115,7 +94,9 @@ class ScraperInteligente:
         
         caps = self._extraer_capitulos_soup(soup, url, sitio)
         for cap in caps:
-            if cap["url"] not in vistos:
+            if cap["url"] in vistos:
+                duplicados += 1
+            else:
                 vistos.add(cap["url"])
                 todos_capitulos.append(cap)
         
@@ -124,10 +105,12 @@ class ScraperInteligente:
         if id_libro:
             caps_catalogo = self._extraer_catalogo_paginado(url, id_libro, forzar_pw, sitio, max_paginas)
             for cap in caps_catalogo:
-                if cap["url"] not in vistos:
+                if cap["url"] in vistos:
+                    duplicados += 1
+                else:
                     vistos.add(cap["url"])
                     todos_capitulos.append(cap)
-        elif sitio.tipo_paginacion != "ninguno":
+        elif sitio.tipo_paginacion != "ninguno" or soup.select_one("[rel~=next]"):
             paginas_vistas = {url}
             pagina_actual = url
             for _ in range(max_paginas - 1):
@@ -143,7 +126,9 @@ class ScraperInteligente:
                 
                 nuevos = 0
                 for cap in caps:
-                    if cap["url"] not in vistos:
+                    if cap["url"] in vistos:
+                        duplicados += 1
+                    else:
                         vistos.add(cap["url"])
                         todos_capitulos.append(cap)
                         nuevos += 1
@@ -160,17 +145,24 @@ class ScraperInteligente:
             "total": len(todos_capitulos),
             "capitulos": todos_capitulos,
             "aprendido_de": sitio.dominio,
+            "duplicados": duplicados,
             "confianza": confianza
         }
     
     def _extraer_y_aprender(self, url: str, max_paginas: int) -> Dict:
         logger.info(f"Aprendiendo de nuevo sitio: {url}")
         
-        html = obtener_html(url, forzar_playwright=True, sitio="nuevo")
+        html = obtener_html(url, sitio="nuevo")
         if not html:
              return {"total": 0, "error": "No se pudo obtener la URL principal para aprender, posible bloqueo persistente"}
         
         sitio = self.detector.aprender_de_sitio(url, html)
+        if sitio.requiere_playwright and not self._extraer_capitulos_soup(BeautifulSoup(html, "html.parser"), url, sitio):
+            render = obtener_html(url, forzar_playwright=True)
+            if render:
+                html = render
+                sitio = self.detector.aprender_de_sitio(url, html)
+                sitio.requiere_playwright = True
         return self._extraer_con_conocimiento(url, sitio, max_paginas, html_inicial=html)
     
     def _es_capitulo_paga(self, elemento_a) -> bool:
@@ -181,7 +173,7 @@ class ScraperInteligente:
         clases_link = " ".join(elemento_a.get("class", [])).lower()
         
         padre = elemento_a.parent
-        texto_padre = padre.get_text(strip=True).lower() if padre else ""
+        texto_padre = padre.get_text(strip=True).lower() if padre and padre.name == "li" else ""
         clases_padre = " ".join(padre.get("class", [])).lower() if padre else ""
         
         texto_total = texto_link + " " + texto_padre + " " + clases_link + " " + clases_padre
@@ -201,49 +193,35 @@ class ScraperInteligente:
     
     def _extraer_capitulos_soup(self, soup: BeautifulSoup, url: str, sitio: SitioAprendido) -> List[Dict]:
         capitulos = []
-        vistos_hrefs = set()
-        
-        palabras_capitulo = ["chapter", "capitulo", "cap", "ch", "episode", "part", "parte", "side story"]
-        
-        for a in soup.find_all("a", href=True):
+        contenedores = soup.select(".mw-parser-output, .chapter-list, #list-chapter, .listing-chapters_wrap, .wp-manga-chapter-list, #chapters")
+        raiz = max(contenedores, key=lambda tag: len(tag.select("a[href]")), default=None)
+        for a in (raiz or soup).select("a[href]"):
             href = a["href"].strip()
-            texto = a.get_text(strip=True)
-            
-            if not href or not texto:
+            texto = a.get_text(" ", strip=True) or a.get("title") or a.get("aria-label")
+            if not href or not texto or href.startswith("#") or a.find_parent(["nav", "footer"]):
                 continue
-            
-            if href.startswith("javascript:") or href.startswith("mailto:") or href.startswith("#"):
+            try:
+                url_abs = urljoin(url, href)
+                destino = urlsplit(url_abs)
+                if destino.scheme not in ("http", "https") or not destino.hostname or destino.username:
+                    continue
+            except ValueError:
                 continue
-            
-            url_abs = urljoin(url, href)
-            
-            # Evitar duplicados por href
-            if url_abs in vistos_hrefs:
-                continue
-            
-            es_capitulo = False
             url_lower = url_abs.lower()
-            
-            # Detectar si el texto es un preview largo: extraer título desde URL en ese caso
-            texto_es_preview = len(texto) > 150
-            texto_titulo = self._titulo_desde_url(url_abs) if texto_es_preview else texto
-            texto_lower = texto_titulo.lower()
-            
-            # Si ya tenemos un patrón aprendido, usamos una lógica más estricta guiada por él
-            if sitio and sitio.patron_url_capitulo:
-                if re.search(sitio.patron_url_capitulo, url_abs, re.IGNORECASE):
-                    es_capitulo = True
-                elif any(p in texto_lower for p in palabras_capitulo) and len(texto_titulo) < 100:
-                    es_capitulo = True
-            else:
-                # Heurísticas generales: texto del título o URL contienen palabras de capítulo
-                if any(p in texto_lower for p in palabras_capitulo):
-                    es_capitulo = True
-                elif any(p in url_lower for p in ["capitulo", "chapter", "cap%c3%adtulo", "continua"]):
-                    es_capitulo = True
-                elif re.search(r'\d+', texto_titulo) and len(texto_titulo) < 100:
-                    es_capitulo = True
-            
+            texto_titulo = self._titulo_desde_url(url_abs) if len(texto) > 150 else texto
+            texto_lower = texto_titulo.casefold()
+            ruta = unquote(destino.path)
+            if re.search(r"/(?:page|pagina)/\d+|[?&](?:page|pagina)=\d+", url_abs, re.I):
+                continue
+            if "next" in a.get("rel", []) or "prev" in a.get("rel", []):
+                continue
+            es_capitulo = bool(
+                CAP.search(texto_titulo) or CAP.search(ruta.rsplit("/", 1)[-1])
+                or re.match(r"^(?:pr[oó]logo|ep[ií]logo|prologue|epilogue|interludio|side story)\b", texto_lower)
+                or re.match(r"^(?:\d{1,5}[.):-]\s+|第\d+[章話])", texto_titulo)
+                or (raiz and "mw-parser-output" not in raiz.get("class", []))
+                or (sitio and sitio.patron_url_capitulo and re.search(sitio.patron_url_capitulo, url_abs, re.I))
+            )
             if texto_lower in ["next", "prev", "previous", "anterior", "siguiente", "home", "inicio",
                                "leer más", "leer mas", "read more", "continua", "ver más"]:
                 es_capitulo = False
@@ -261,7 +239,6 @@ class ScraperInteligente:
                 es_capitulo = False
             
             if es_capitulo:
-                vistos_hrefs.add(url_abs)
                 obj = {"titulo": texto_titulo[:120], "url": url_abs}
                 if self._es_capitulo_paga(a):
                     obj["es_paga"] = True
@@ -272,7 +249,10 @@ class ScraperInteligente:
         return capitulos
     
     def _obtener_siguiente_pagina(self, soup: BeautifulSoup, url_actual: str, sitio: SitioAprendido) -> Optional[str]:
-        base = base_origen(url_actual)
+        base = url_actual
+        enlace = soup.select_one('a[rel~=next][href], link[rel~=next][href]')
+        if enlace:
+            return urljoin(base, enlace["href"])
         
         if sitio.tipo_paginacion == "boton":
             textos = ["next", "siguiente", "older", "→", "»", "›"]

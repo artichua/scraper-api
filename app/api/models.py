@@ -1,9 +1,14 @@
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class Capitulo(BaseModel):
+    idioma: str | None = None
+    paginas: int | None = None
+    parcial: bool = False
+    numero: int | float | None = None
+    volumen: int | float | None = None
     titulo: str
     url: str
     es_paga: bool = False
@@ -13,6 +18,9 @@ class Capitulo(BaseModel):
 
 
 class Indice(BaseModel):
+    duplicados: int = 0
+    posibles_faltantes: list[dict] = Field(default_factory=list)
+    numeros_repetidos: list[dict] = Field(default_factory=list)
     total: int
     capitulos: list[Capitulo]
     error: str | None = None
@@ -23,6 +31,9 @@ class Indice(BaseModel):
 
 
 class Lectura(BaseModel):
+    idioma: str | None = None
+    paginas: int | None = None
+    parcial: bool = False
     url: str
     acceso: Literal["libre", "bloqueado"]
     contenido: str | None = None
@@ -40,3 +51,6 @@ class Novela(BaseModel):
     idioma: str | None = None
     estado: str | None = None
     total_capitulos: int | None = None
+    isbn: str | None = None
+    editorial: str | None = None
+    fecha_publicacion: str | None = None

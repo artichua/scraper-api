@@ -1,0 +1,82 @@
+import re
+from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit
+
+from bs4 import BeautifulSoup
+
+from app.utils.language import idioma
+from app.utils.text_parser import encontrar_mejor_contenedor_texto, es_basura
+
+
+def _base(url):
+    u = urlsplit(url)
+    path = re.sub(r"/(?:page|pagina)/\d+/?$", "", u.path, flags=re.I)
+    query = [(k, v) for k, v in parse_qsl(u.query) if k.lower() not in ("page", "pagina", "pg", "pageno")]
+    return path.rstrip("/"), query
+
+
+def continuacion(soup, actual):
+    origen = urlsplit(actual)
+    for a in soup.select('a[href], link[rel~=next][href]'):
+        texto = (a.get("aria-label") or a.get_text(" ", strip=True)).lower()
+        if not ("next" in a.get("rel", []) or re.search(r"next page|página siguiente|siguiente página|siguiente|›|»", texto)):
+            continue
+        if re.search(r"cap[ií]tulo|chapter|episode", texto):
+            continue
+        url = urldefrag(urljoin(actual, a["href"])).url
+        destino = urlsplit(url)
+        if (destino.scheme, destino.netloc) != (origen.scheme, origen.netloc):
+            continue
+        if _base(url) == _base(actual) and url != actual and re.search(
+                r"[?&](?:page|pagina|pg|pageno)=\d+|/(?:page|pagina)/\d+", url, re.I):
+            return url
+    return None
+
+
+def leer_paginas(url, descargar, limite):
+    actual = urldefrag(url).url
+    vistos, partes = set(), []
+    aviso = None
+    lang = None
+    while actual:
+        if actual in vistos or len(vistos) >= limite:
+            aviso = "Ciclo de paginación o límite alcanzado"
+            break
+        vistos.add(actual)
+        try:
+            html = descargar(actual)
+        except Exception:
+            html = None
+        if not html:
+            aviso = "No se pudo descargar la página"
+            break
+        soup = BeautifulSoup(html, "html.parser")
+        siguiente = continuacion(soup, actual)
+        if not lang and soup.html:
+            lang = soup.html.get("lang")
+        for tag in soup.select("script,style,nav,header,footer,aside,.comments,#comments,.sidebar,"
+                               ".navigation,#navigation,.footer,.header,.menu,.top-bar,.pagination,"
+                               ".mw-editsection,.noprint,.pagenum,.ws-noexport,a[rel~=next]"):
+            tag.decompose()
+        candidatos = soup.select(".mw-parser-output, .reading-content, #chapter-content, "
+                                   ".chapter-content, .chapter-body, .chapter-inner, [itemprop=articleBody], "
+                                   ".text-left .cha-words, .entry-content, #chr-content, .noveltext")
+        elemento = max(candidatos, key=lambda tag: len(tag.get_text(strip=True)), default=None)
+        if not elemento:
+            elemento = encontrar_mejor_contenedor_texto(soup) or soup.select_one("article, main")
+        lineas = []
+        if elemento:
+            for linea in elemento.get_text(separator="\n").splitlines():
+                texto = " ".join(linea.split())
+                if texto and not es_basura(texto):
+                    lineas.append(texto)
+        cuerpo = "\n\n".join(lineas)
+        if not cuerpo or cuerpo in partes:
+            aviso = "Página vacía o repetida"
+            break
+        partes.append(cuerpo)
+        actual = siguiente
+    contenido = "\n\n".join(partes)
+    if len(contenido) <= 100:
+        return {"url": url, "acceso": "bloqueado", "mensaje": aviso or "Texto insuficiente"}
+    return {"url": url, "acceso": "libre", "contenido": contenido, "idioma": idioma(contenido) or idioma("", lang),
+            "paginas": len(partes), "parcial": bool(aviso), **({"mensaje": aviso} if aviso else {})}

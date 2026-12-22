@@ -5,7 +5,7 @@
 ![playwright](https://img.shields.io/badge/Playwright-enabled-orange?style=flat-square&logo=playwright&logoColor=white)
 ![license](https://img.shields.io/badge/licencia-personal%2Feducativo-lightgrey?style=flat-square)
 
-> API inteligente para extracción de capítulos y contenido de novelas web.  
+> API inteligente para extracción de capítulos y contenido de novelas web.
 > Aprende automáticamente la estructura de cada sitio y mejora con el tiempo.
 
 ---
@@ -76,7 +76,37 @@ docker run -p 8000:8000 -v scraper-datos:/datos -e CONOCIMIENTO_DB=/datos/sitios
 
 ---
 
-##  Endpoints
+## Consultas y límites del extractor
+
+### Descubrir libros
+
+`GET /buscar?q=quijote&pagina=1&fuente=todas` consulta en paralelo [Gutendex](https://gutendex.com/), [Wikisource en español](https://es.wikisource.org/) y [Open Library](https://openlibrary.org/dev/docs/api/search). Para consultar una sola fuente, usa `gutenberg`, `wikisource` u `openlibrary`.
+
+- Cada resultado identifica su `fuente`. Open Library devuelve enlaces de catálogo con `solo_ficha=true`. La disponibilidad del texto depende de cada obra y edición.
+- `total` cuenta resultados en la página actual. La paginación se aplica por fuente. Una misma obra puede tener varias ediciones o proveedores.
+- Si falla un proveedor, se conservan los otros resultados y se informa en `fuentes_fallidas`. Si fallan todos, la respuesta es HTTP 502.
+- `GET /novela?url=...` intenta leer JSON-LD, Open Graph, Dublin Core y HTML. Incluye ISBN, editorial, fecha de publicación, idioma y otros campos opcionales. Los datos ausentes pueden ser nulos.
+
+### Interpretar el índice y detectar novedades
+
+El índice ordena por volumen y número, reconoce romanos y decimales y mantiene las posiciones de secciones sin numeración. Gutenberg conserva el orden editorial. `duplicados` cuenta enlaces repetidos detectados, incluidos los que solo difieren en parámetros de seguimiento comunes. Se conservan enlaces diferentes que compartan número y se señalan en `numeros_repetidos`.
+
+`posibles_faltantes` contiene intervalos de enteros entre números observados por volumen. Por ejemplo, si aparecen 2 y 5, el intervalo va de 3 a 4. Una numeración intencional, un índice parcial o el límite de páginas pueden producir huecos.
+
+```bash
+curl -G http://localhost:8000/actualizaciones \
+  --data-urlencode 'url=https://ejemplo.org/novela' \
+  --data-urlencode 'ultimo_capitulo=12' \
+  --data-urlencode 'max_paginas=5'
+```
+
+La comparación se hace al recibir la petición y usa el índice disponible en caché. La app decide cuándo volver a consultar y guarda el último capítulo. Si la numeración se reinicia por tomo, envía también `volumen`. `hay_nuevos` vale `null` si el índice consultado carece de números comparables. `sin_numero` cuenta secciones excluidas de la comparación. Para detectar extras compara también las URL desde la app.
+
+### Leer un capítulo en varias páginas
+
+`GET /leer?url=...&max_paginas=5` admite de 1 a 10 páginas. Sigue enlaces de continuación del mismo origen con indicadores de paginación como `?page=2` o `/page/2`, manteniendo la ruta del capítulo. Devuelve `paginas`, `idioma` y `parcial`. Si la continuación detectada falla, se repite o excede el límite, devuelve el texto recuperado con una advertencia. Algunos sitios usan controles JavaScript que no exponen enlaces reconocibles.
+
+## Endpoints
 
 ### `GET /`
 Estado general de la API.
@@ -191,7 +221,7 @@ scraper-api/
 │   │   ├── scraper_service.py  # Lógica principal de scraping
 │   │   └── detector_service.py # Análisis y aprendizaje de estructura
 │   ├── utils/
-│   │   ├── browser.py          # requests + Playwright con stealth
+│   │   ├── browser.py          # HTTP validado y Playwright
 │   │   └── text_parser.py      # Heurísticas de extracción de texto
 │   └── main.py                 # App FastAPI
 ├── run.py                      # Punto de entrada
@@ -209,7 +239,7 @@ URL → Normalización → ¿Sitio especial? ─── sí ──► Handler ded
                                          ▼
                                 ¿Conocimiento previo?
                                  ├── sí → _extraer_con_conocimiento()
-                                 └── no → _extraer_y_aprender() → Playwright → Detector
+                                 └── no → _extraer_y_aprender() → HTML → Detector
                                                  ▼
                                     ¿ID de libro en URL?
                                      ├── sí → book_catalog API paginada
@@ -220,7 +250,7 @@ URL → Normalización → ¿Sitio especial? ─── sí ──► Handler ded
 
 ##  Cómo funciona el aprendizaje
 
-1. **Primera visita** a un sitio nuevo: Playwright renderiza la página completa.
+1. **Primera visita** a un sitio nuevo: se intenta descargar el HTML y se usa Playwright cuando hace falta.
 2. El `DetectorInteligente` analiza:
    - Selectores CSS con mayor densidad de texto
    - Patrones de URL de los capítulos detectados
@@ -236,14 +266,14 @@ El extractor recibe una consulta o URL pública y devuelve datos JSON. Solo mant
 
 | API de extracción | Futura aplicación |
 |---|---|
-| `GET /buscar?q=quijote&pagina=1` consulta Gutendex | Mostrar resultados y buscar dentro de la biblioteca personal |
+| `GET /buscar?q=quijote&pagina=1` consulta tres catálogos | Mostrar resultados y buscar dentro de la biblioteca personal |
 | `GET /novela?url=...` extrae la ficha disponible | Guardar libros, favoritos y listas |
 | `GET /capitulos/inteligente?url=...` devuelve el índice observado | Comparar índices, detectar novedades y notificar |
 | `GET /leer?url=...` devuelve texto accesible | Mostrar texto, guardar copias locales, marcadores y progreso |
 
 Las cuentas y la sincronización entre dispositivos, si se necesitan, pertenecen a un servicio separado de la aplicación. Los diagnósticos del extractor usan una clave administrativa independiente.
 
-Para leer secciones de Gutenberg pasa la URL completa del capítulo con `URLSearchParams`, incluido el fragmento `#`. La búsqueda depende de la disponibilidad de [Gutendex](https://gutendex.com/).
+Para leer secciones de Gutenberg pasa la URL completa del capítulo con `URLSearchParams`, incluido el fragmento `#`.
 
 ## Integración con una app de lectura
 
@@ -280,7 +310,7 @@ async function leer(base, capitulo) {
 
 ## Operación
 
-Cada proceso admite cuatro extracciones simultáneas y reutiliza un Chromium con un contexto nuevo por página. La caché conserva hasta 32 documentos de hasta 500 000 caracteres durante 60 segundos. Se permiten peticiones HTTP y HTTPS a destinos públicos en sus puertos estándar. Cada descarga admite hasta 5 MB descomprimidos. Los sitios que requieren sesión, recursos no admitidos o interacción pueden devolver resultados incompletos.
+Cada proceso agrupa peticiones idénticas simultáneas en una sola extracción. Admite cuatro trabajos distintos simultáneos y reutiliza un Chromium con un contexto nuevo por página. La caché conserva hasta 32 documentos de hasta 500 000 caracteres durante 60 segundos. Las búsquedas se guardan por fuente, consulta y página durante 180 segundos (128 entradas). El lector de Gutenberg reutiliza hasta tres índices en ventanas de cinco minutos. Se permiten peticiones HTTP y HTTPS a destinos públicos en sus puertos estándar. Cada descarga admite hasta 5 MB descomprimidos. Los sitios que requieren sesión, recursos no admitidos o interacción pueden devolver resultados incompletos.
 
 Las rutas de diagnóstico, métricas y conocimiento requieren la cabecera `X-Admin-Key` y quedan cerradas si no se configura `ADMIN_KEY`. Mantén esa clave fuera de la app. Configura `CORS_ORIGINS` con los orígenes web separados por comas (por defecto localhost en los puertos 5173 y 3000). Antes de exponerla a internet, usa HTTPS y limita las solicitudes por IP, especialmente en las rutas públicas de extracción. Evita enviar URLs con secretos.
 
@@ -292,6 +322,8 @@ SQLite usa por defecto `/tmp/conocimiento_scraper.sqlite3`. Configura `CONOCIMIE
 python -B -m unittest discover -s tests
 # Con Chromium instalado
 PRUEBA_CHROMIUM=1 python -B -m unittest discover -s tests
+# Incluye consultas reales. Las fuentes externas pueden cambiar o estar caídas.
+PRUEBA_RED=1 PRUEBA_CHROMIUM=1 python -B -m unittest discover -s tests
 ```
 
 ## 👤 Autor

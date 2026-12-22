@@ -8,6 +8,9 @@ import urllib3
 from requests.structures import CaseInsensitiveDict
 
 
+AGENTE = "ScraperAPI/1.0 (https://github.com/artichua/scraper-api)"
+
+
 class DestinoInvalido(ValueError):
     pass
 

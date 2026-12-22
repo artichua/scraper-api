@@ -71,7 +71,7 @@ class Api(IsolatedAsyncioTestCase):
     def test_contrato_extractor(self):
         rutas = app.openapi()["paths"]
         self.assertEqual(set(rutas), {"/", "/buscar", "/novela", "/capitulos/inteligente",
-                                     "/leer", "/debug", "/metricas", "/conocimiento"})
+                                     "/actualizaciones", "/leer", "/debug", "/metricas", "/conocimiento"})
         self.assertTrue(all(set(ruta) == {"get"} for ruta in rutas.values()))
 
     @patch("app.services.books.obtener_html")
@@ -91,6 +91,25 @@ class Api(IsolatedAsyncioTestCase):
         descarga.return_value.json.return_value = {"results": [
             {"title": "Don Quijote", "authors": [{"name": "Cervantes"}],
              "formats": {"text/html": "https://www.gutenberg.org/ebooks/2000.html.images"}}]}
-        estado, datos = await consultar("/buscar", q="quijote")
+        estado, datos = await consultar("/buscar", q="quijote simulado", fuente="gutenberg")
         self.assertEqual(estado, 200)
         self.assertEqual(datos["resultados"][0]["autor"], "Cervantes")
+
+    @patch("app.api.endpoints.scraper_inteligente.extraer_capitulos")
+    async def test_actualizaciones(self, indice):
+        indice.return_value = {"capitulos": [{"numero": 1}, {"numero": 2.5}, {"titulo": "Extra"}]}
+        estado, datos = await consultar("/actualizaciones", url="https://1.1.1.1/obra", ultimo_capitulo=2)
+        self.assertEqual(estado, 200)
+        self.assertEqual(datos["total_nuevos"], 1)
+        self.assertEqual(datos["sin_numero"], 1)
+        indice.return_value = {"capitulos": [{"titulo": "Extra"}]}
+        _, datos = await consultar("/actualizaciones", url="https://1.1.1.1/obra", ultimo_capitulo=2)
+        self.assertIsNone(datos["hay_nuevos"])
+
+    @patch("app.services.scraper_service.obtener_html")
+    async def test_rafaga_api(self, html):
+        import time
+        html.side_effect = lambda *a, **kw: time.sleep(0.25) or "<article>" + "El sol brillaba. " * 32 + "</article>"
+        resultados = await asyncio.gather(*(consultar("/leer", url="https://1.1.1.1/obra/1") for _ in range(16)))
+        self.assertTrue(all(estado == 200 and datos["acceso"] == "libre" for estado, datos in resultados))
+        html.assert_called_once()

@@ -8,7 +8,7 @@ from app.utils import browser
 
 class Navegador(TestCase):
     def tearDown(self):
-        browser._cache.clear()
+        browser._cache_html.datos.clear()
 
     @patch("app.utils.browser.descargar")
     def test_cache(self, descarga):

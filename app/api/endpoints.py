@@ -1,6 +1,7 @@
-from urllib.parse import urlencode
+from typing import Literal
+from app.services.search import buscar_todas
 from app.api.models import Indice, Lectura, Novela
-from app.services.books import buscar_publicos, ficha
+from app.services.books import ficha
 import os
 import secrets
 from fastapi import APIRouter, Query, Header, Depends, HTTPException
@@ -33,6 +34,7 @@ def inicio():
         "sitios_aprendidos": len(conocimiento.listar()),
         "endpoints": {
             "novela": "GET /novela?url=<url>",
+            "actualizaciones": "GET /actualizaciones?url=<url>&ultimo_capitulo=1",
             "buscar": "GET /buscar?q=<titulo>",
             "listar_capitulos_inteligente": "GET /capitulos/inteligente?url=<url>&extraer_texto=true",
             "conocimiento": "GET /conocimiento",
@@ -80,16 +82,16 @@ def ver_conocimiento():
     }
 
 @router.get("/leer", response_model=Lectura, response_model_exclude_unset=True)
-def leer_capitulo(url: str):
-    return ejecutar("leer", url, _leer)
+def leer_capitulo(url: str, max_paginas: int = Query(5, ge=1, le=10)):
+    return ejecutar("leer", url, _leer, max_paginas)
 
 
-def _leer(url):
+def _leer(url, max_paginas):
     sitio = obtener_dominio(url)
     regla = SITE_RULES.get(sitio, {})
     forzar_pw = regla.get("requiere_playwright", False)
     
-    res = extraer_texto_dinamico(url, sitio, forzar_pw)
+    res = extraer_texto_dinamico(url, sitio, forzar_pw, max_paginas)
     if res.get("acceso") != "libre":
         res["mensaje"] = "Posible fallo en la extracción inteligente o bloqueo detectado."
     return res
@@ -130,7 +132,20 @@ def novela(url: str):
 
 @router.get("/buscar")
 def buscar(q: str = Query(min_length=2, max_length=150),
-           pagina: int = Query(1, ge=1, le=100)):
-    """Consulta el catálogo público de Project Gutenberg mediante Gutendex."""
-    url = "https://gutendex.com/books/?" + urlencode({"search": q, "page": pagina})
-    return ejecutar("buscar", url, buscar_publicos)
+           pagina: int = Query(1, ge=1, le=100),
+           fuente: Literal["todas", "gutenberg", "wikisource", "openlibrary"] = "todas"):
+    return ejecutar("buscar", q, buscar_todas, pagina, fuente)
+
+
+@router.get("/actualizaciones")
+def actualizaciones(url: str, ultimo_capitulo: float = Query(ge=0, allow_inf_nan=False),
+                    volumen: int | None = Query(None, ge=0), max_paginas: int = Query(10, ge=1, le=20)):
+    datos = ejecutar("actualizaciones", url, scraper_inteligente.extraer_capitulos, max_paginas)
+    if datos.get("error"):
+        raise HTTPException(502, datos["error"])
+    caps = [c for c in datos["capitulos"] if volumen is None or c.get("volumen") == volumen]
+    numeros = [c["numero"] for c in caps if "numero" in c]
+    nuevos = [c for c in caps if c.get("numero", -1) > ultimo_capitulo]
+    return {"hay_nuevos": bool(nuevos) if numeros else None, "total_nuevos": len(nuevos),
+            "ultimo_capitulo": max(numeros, default=None), "capitulos": nuevos,
+            "sin_numero": len(caps) - len(numeros)}

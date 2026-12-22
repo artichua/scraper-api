@@ -1,14 +1,12 @@
-from collections import OrderedDict
+from app.utils.cache import Cache
 from concurrent.futures import ThreadPoolExecutor
-from threading import Lock
-from time import monotonic
-from app.utils.network import descargar, DestinoInvalido
+from app.utils.network import descargar, DestinoInvalido, AGENTE
 import logging
 
 logger = logging.getLogger("scraper-inteligente")
 
 HEADERS_NAVEGADOR = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "User-Agent": AGENTE,
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "es-MX,es;q=0.9,en;q=0.8",
     "Accept-Encoding": "gzip, deflate",
@@ -18,8 +16,7 @@ HEADERS_NAVEGADOR = {
 
 _executor = ThreadPoolExecutor(max_workers=1)
 _motor = _browser = None
-_cache = OrderedDict()
-_lock = Lock()
+_cache_html = Cache(32, 60)
 
 
 def _recurso(route):
@@ -72,18 +69,17 @@ def cerrar_navegador():
 
 
 def obtener_html(url: str, forzar_playwright: bool = False, sitio: str = "") -> str:
-    clave = (url, forzar_playwright)
-    with _lock:
-        if clave in _cache:
-            vence, html = _cache[clave]
-            if vence > monotonic():
-                _cache.move_to_end(clave)
-                return html
-            del _cache[clave]
+    return _cache_html.obtener((url, forzar_playwright), lambda: _cargar(url, forzar_playwright),
+                               lambda html: bool(html) and len(html) <= 500_000)
+
+
+def _cargar(url, forzar_playwright):
     html = ""
     if not forzar_playwright:
         try:
             r = descargar(url, HEADERS_NAVEGADOR)
+            if r.status_code in (404, 410, 429):
+                return ""
             if r.status_code == 200 and len(r.content) > 5000:
                 html = r.text
         except DestinoInvalido:
@@ -92,9 +88,4 @@ def obtener_html(url: str, forzar_playwright: bool = False, sitio: str = "") -> 
             logger.warning("No se pudo descargar el HTML")
     if not html:
         html = _executor.submit(_renderizar, url).result()
-    if html and len(html) <= 500_000:
-        with _lock:
-            _cache[clave] = (monotonic() + 60, html)
-            if len(_cache) > 32:
-                _cache.popitem(last=False)
     return html
