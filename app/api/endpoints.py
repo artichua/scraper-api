@@ -1,5 +1,7 @@
 from app.api.models import Indice, Lectura
-from fastapi import APIRouter, Query
+import os
+import secrets
+from fastapi import APIRouter, Query, Header, Depends, HTTPException
 from app.core.monitor import ejecutar, metricas
 
 from app.core.knowledge import conocimiento
@@ -9,6 +11,13 @@ from app.utils.text_parser import obtener_dominio
 from bs4 import BeautifulSoup
 
 router = APIRouter()
+
+
+def administrador(x_admin_key: str = Header(default="")):
+    clave = os.getenv("ADMIN_KEY")
+    if not clave or not secrets.compare_digest(x_admin_key.encode(), clave.encode()):
+        raise HTTPException(403, "Diagnóstico restringido")
+
 
 # Algunas reglas fallback como en la v anterior (opcionales)
 SITE_RULES = {}
@@ -40,12 +49,12 @@ def listar_capitulos_inteligente(
                     max_paginas, extraer_texto, max_textos)
 
 
-@router.get("/metricas")
+@router.get("/metricas", dependencies=[Depends(administrador)])
 def ver_metricas():
     return metricas()
 
 
-@router.get("/conocimiento")
+@router.get("/conocimiento", dependencies=[Depends(administrador)])
 def ver_conocimiento():
     sitios = conocimiento.listar()
     return {
@@ -81,7 +90,7 @@ def _leer(url):
         res["mensaje"] = "Posible fallo en la extracción inteligente o bloqueo detectado."
     return res
 
-@router.get("/debug")
+@router.get("/debug", dependencies=[Depends(administrador)])
 def debug(url: str):
     return ejecutar("debug", url, _debug)
 

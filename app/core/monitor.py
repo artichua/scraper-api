@@ -22,7 +22,7 @@ def ejecutar(ruta, url, funcion, *args):
         clave = (ruta, destino.hostname)
         resultado = funcion(url, *args)
         exito = bool(resultado.get("total") or resultado.get("acceso") == "libre"
-                     or resultado.get("html_bytes"))
+                     or resultado.get("html_bytes") or resultado.get("titulo"))
         return resultado
     except DestinoInvalido:
         raise HTTPException(422, "Se requiere una URL HTTP o HTTPS pública con puerto estándar")
