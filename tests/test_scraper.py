@@ -77,3 +77,11 @@ class PruebasScraper(TestCase):
         self.assertEqual(datos["total"], 1)
         self.assertEqual(datos["capitulos"][0]["url"], "https://example.org/chapter-1")
         self.assertIn("Un capítulo", datos["capitulos"][0]["contenido"])
+
+    @patch("app.services.gutenberg.obtener_html")
+    def test_gutenberg(self, descarga):
+        descarga.return_value = """<a href="#uno">Primero</a><a href="#dos">Segundo</a>
+        <h2 id="uno">Uno</h2><p>Texto uno</p><h2 id="dos">Dos</h2><p>Texto dos</p>"""
+        datos = self.scraper.extraer_capitulos("https://www.gutenberg.org/ebooks/1.html.images", 1, True, 2)
+        self.assertEqual([c["contenido"] for c in datos["capitulos"]], ["Texto uno", "Texto dos"])
+        descarga.assert_called_once()

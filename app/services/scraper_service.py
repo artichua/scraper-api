@@ -6,6 +6,7 @@ from bs4 import BeautifulSoup
 
 from app.core.knowledge import conocimiento, SitioAprendido
 from app.services.detector_service import DetectorInteligente
+from app.services import gutenberg
 from app.utils.browser import obtener_html
 from app.utils.network import descargar
 from app.utils.text_parser import base_origen, obtener_dominio, encontrar_mejor_contenedor_texto, es_basura
@@ -13,6 +14,8 @@ from app.utils.text_parser import base_origen, obtener_dominio, encontrar_mejor_
 logger = logging.getLogger("scraper-inteligente")
 
 def extraer_texto_dinamico(url: str, dominio: str, forzar_pw: bool = False) -> dict:
+    if gutenberg.es_libro(url):
+        return gutenberg.leer(url)
     try:
         html = obtener_html(url, forzar_playwright=forzar_pw, sitio=dominio)
     except Exception as e:
@@ -64,7 +67,9 @@ class ScraperInteligente:
 
         # Soporte especial para webnovel.com: usar su API JSON de capítulos
         resultado = None
-        if dominio == "webnovel.com":
+        if gutenberg.es_libro(url):
+            resultado = gutenberg.indice(url)
+        elif dominio == "webnovel.com":
             resultado = self._extraer_webnovel(url, max_paginas)
         if resultado is None:
             if sitio_conocido and sitio_conocido.confianza > 0.5:

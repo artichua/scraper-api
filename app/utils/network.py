@@ -32,7 +32,8 @@ def resolver(url):
                 raise DestinoInvalido()
         if not ips:
             raise DestinoInvalido()
-        return u, str(ips[0])
+        ip = min(ips, key=lambda item: item.version)
+        return u, f"[{ip}]" if ip.version == 6 else str(ip)
     except (ValueError, OSError, requests.RequestException) as exc:
         raise DestinoInvalido("Destino inválido o no público") from exc
 
