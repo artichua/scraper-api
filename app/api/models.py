@@ -28,3 +28,15 @@ class Lectura(BaseModel):
     contenido: str | None = None
     mensaje: str | None = None
     contenido_visible: str | None = None
+
+
+class Novela(BaseModel):
+    url: str
+    titulo: str
+    autor: str | None = None
+    portada: str | None = None
+    sinopsis: str | None = None
+    generos: list[str]
+    idioma: str | None = None
+    estado: str | None = None
+    total_capitulos: int | None = None

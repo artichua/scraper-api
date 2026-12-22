@@ -1,4 +1,6 @@
-from app.api.models import Indice, Lectura
+from urllib.parse import urlencode
+from app.api.models import Indice, Lectura, Novela
+from app.services.books import buscar_publicos, ficha
 import os
 import secrets
 from fastapi import APIRouter, Query, Header, Depends, HTTPException
@@ -30,6 +32,8 @@ def inicio():
         "tipo": "scraper inteligente (clean architecture)",
         "sitios_aprendidos": len(conocimiento.listar()),
         "endpoints": {
+            "novela": "GET /novela?url=<url>",
+            "buscar": "GET /buscar?q=<titulo>",
             "listar_capitulos_inteligente": "GET /capitulos/inteligente?url=<url>&extraer_texto=true",
             "conocimiento": "GET /conocimiento",
             "leer_capitulo": "GET /leer?url=<url>",
@@ -113,3 +117,20 @@ def _debug(url):
         "titulo": soup.title.string if soup.title else None,
         "primeros_500_caracteres": html[:500]
     }
+
+
+def obtener_ficha(url):
+    return Novela.model_validate(ficha(url)).model_dump()
+
+
+@router.get("/novela", response_model=Novela)
+def novela(url: str):
+    return ejecutar("novela", url, obtener_ficha)
+
+
+@router.get("/buscar")
+def buscar(q: str = Query(min_length=2, max_length=150),
+           pagina: int = Query(1, ge=1, le=100)):
+    """Consulta el catálogo público de Project Gutenberg mediante Gutendex."""
+    url = "https://gutendex.com/books/?" + urlencode({"search": q, "page": pagina})
+    return ejecutar("buscar", url, buscar_publicos)

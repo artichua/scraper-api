@@ -9,21 +9,19 @@ from app.core import monitor
 from app.utils.network import resolver, descargar, DestinoInvalido
 
 
-async def consultar(ruta, metodo="GET", datos=None, token=None, admin=None, **params):
+async def consultar(ruta, admin=None, **params):
     mensajes = []
 
     async def enviar(mensaje):
         mensajes.append(mensaje)
 
     async def recibir():
-        return {"type": "http.request", "body": json.dumps(datos).encode()}
+        return {"type": "http.request", "body": b""}
 
     headers = [(b"content-type", b"application/json")]
     if admin:
         headers.append((b"x-admin-key", admin.encode()))
-    if token:
-        headers.append((b"authorization", ("Bearer " + token).encode()))
-    tarea = asyncio.create_task(app({"type": "http", "method": metodo, "path": ruta, "headers": headers,
+    tarea = asyncio.create_task(app({"type": "http", "method": "GET", "path": ruta, "headers": headers,
                "query_string": urlencode(params).encode()}, recibir, enviar))
     while not tarea.done():
         await asyncio.sleep(0.01)
@@ -70,75 +68,29 @@ class Api(IsolatedAsyncioTestCase):
             _, metricas = await consultar("/metricas", admin="prueba")
         self.assertTrue(any(m["ruta"] == "leer" and m["exitos"] for m in metricas))
 
-
-class Biblioteca(IsolatedAsyncioTestCase):
-    def setUp(self):
-        import os
-        from tempfile import TemporaryDirectory
-        from app.core.accounts import iniciar
-
-        directorio = TemporaryDirectory()
-        self.addCleanup(directorio.cleanup)
-        entorno = patch.dict(os.environ, LECTURA_DB=directorio.name + "/lectura.sqlite3")
-        entorno.start()
-        self.addCleanup(entorno.stop)
-        iniciar()
-
-    async def test_cuentas(self):
-        datos = {"usuario": "lector", "clave": "una clave de prueba"}
-        self.assertEqual((await consultar("/biblioteca"))[0], 401)
-        self.assertEqual((await consultar("/auth/registro", "POST", datos))[0], 201)
-        self.assertEqual((await consultar("/auth/login", "POST", dict(datos, clave="otra contraseña")))[0], 401)
-        _, sesion = await consultar("/auth/login", "POST", datos)
-        token = sesion["access_token"]
-        self.assertEqual((await consultar("/auth/logout", "POST", token=token))[0], 204)
-        self.assertEqual((await consultar("/biblioteca", token=token))[0], 401)
+    def test_contrato_extractor(self):
+        rutas = app.openapi()["paths"]
+        self.assertEqual(set(rutas), {"/", "/buscar", "/novela", "/capitulos/inteligente",
+                                     "/leer", "/debug", "/metricas", "/conocimiento"})
+        self.assertTrue(all(set(ruta) == {"get"} for ruta in rutas.values()))
 
     @patch("app.services.books.obtener_html")
-    async def test_flujo(self, html):
-        html.return_value = """<html lang="es"><script type="application/ld+json">
-        {"@type":"Book","name":"La luna","author":{"name":"Sol"},"image":"/foto.jpg",
-        "genre":["Fantasía"],"description":"Un viaje"}</script></html>"""
-        async def registrar(nombre):
-            _, sesion = await consultar("/auth/registro", "POST", {"usuario": nombre, "clave": "clave temporal"})
-            return sesion["access_token"]
+    async def test_ficha_publica(self, html):
+        html.return_value = """<script type="application/ld+json">
+        {"@type":"Book","name":"La luna","author":{"name":"Sol"},"image":"/foto.jpg"}
+        </script>"""
+        estado, ficha = await consultar("/novela", url="https://1.1.1.1/libro")
+        self.assertEqual(estado, 200)
+        self.assertEqual(ficha["autor"], "Sol")
+        self.assertEqual(ficha["portada"], "https://1.1.1.1/foto.jpg")
 
-        token = await registrar("lector")
-        otro = await registrar("otro")
-        url = "https://1.1.1.1/libro"
-        estado, libro = await consultar("/biblioteca", "POST", {"url": url}, token)
-        self.assertEqual(estado, 201, libro)
-        self.assertEqual(libro["portada"], "https://1.1.1.1/foto.jpg")
-        ruta = "/biblioteca/" + str(libro["id"])
-        self.assertEqual((await consultar(ruta, token=otro))[0], 404)
-        self.assertEqual((await consultar(ruta, "DELETE", token=otro))[0], 404)
-        cambio = {"favorito": True, "capitulo": url+"/1", "posicion": 57}
-        self.assertEqual((await consultar(ruta, "PATCH", cambio, token))[0], 200)
-        _, lista = await consultar("/biblioteca", favoritos=True, q="luna", token=token)
-        self.assertEqual(lista[0]["posicion"], 57)
-        _, resultados = await consultar("/buscar", fuente="biblioteca", q="sol", token=token)
-        self.assertEqual(resultados["total"], 1)
-        with patch("app.api.library.scraper_inteligente.extraer_capitulos") as indice:
-            caps = [{"url": url+"/1", "titulo": "Inicio"}]
-            indice.return_value = {"total": 1, "capitulos": caps}
-            async def revisar():
-                return (await consultar(ruta+"/actualizar", "POST", token=token))[1]["nuevos"]
-            self.assertEqual(await revisar(), [])
-            caps.append({"url": url+"/2", "titulo": "Final"})
-            self.assertEqual(await revisar(), caps[1:])
-            self.assertEqual(await revisar(), [])
-        with patch("app.services.scraper_service.obtener_html", return_value="<article>"+"Texto. "*60+"</article>"):
-            _, datos = await consultar("/descargar", url=url+"/1", token=token)
-            self.assertIn("Texto", datos["contenido"])
-        self.assertEqual((await consultar(ruta, "DELETE", token=token))[0], 204)
-        self.assertEqual((await consultar("/biblioteca", token=token))[1], [])
-
+    @patch("app.utils.network.socket.getaddrinfo", return_value=[(0, 0, 0, "", ("1.1.1.1", 443))])
     @patch("app.services.books.descargar")
-    def test_busqueda_gutenberg(self, descarga):
-        from app.services.books import buscar_publicos
+    async def test_busqueda_publica(self, descarga, dns):
         descarga.return_value.status_code = 200
         descarga.return_value.json.return_value = {"results": [
             {"title": "Don Quijote", "authors": [{"name": "Cervantes"}],
              "formats": {"text/html": "https://www.gutenberg.org/ebooks/2000.html.images"}}]}
-        datos = buscar_publicos("https://gutendex.com/books/?search=quijote")
+        estado, datos = await consultar("/buscar", q="quijote")
+        self.assertEqual(estado, 200)
         self.assertEqual(datos["resultados"][0]["autor"], "Cervantes")
