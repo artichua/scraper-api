@@ -42,6 +42,9 @@ jobs:
             docker run -d \
               --name scraper-api \
               --restart always \
+              -v scraper-datos:/datos \
+              -e CONOCIMIENTO_DB=/datos/sitios.sqlite3 \
+              -e LECTURA_DB=/datos/lectura.sqlite3 \
               -p 8000:8000 \
               ${{ secrets.DOCKER_USERNAME }}/scraper-api:latest
             echo "Deploy completado"

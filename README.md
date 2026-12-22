@@ -71,7 +71,7 @@ El servidor estará disponible en `http://localhost:8000`
 docker build -t scraper-api .
 
 # Ejecutar contenedor
-docker run -p 8000:8000 -v scraper-datos:/datos -e CONOCIMIENTO_DB=/datos/sitios.sqlite3 scraper-api
+docker run -p 8000:8000 -v scraper-datos:/datos -e CONOCIMIENTO_DB=/datos/sitios.sqlite3 -e LECTURA_DB=/datos/lectura.sqlite3 scraper-api
 ```
 
 ---
@@ -230,6 +230,28 @@ URL → Normalización → ¿Sitio especial? ─── sí ──► Handler ded
 
 ---
 
+## Cuentas y biblioteca de lectura
+
+Para crear una cuenta usa `POST /auth/registro` con JSON `{"usuario":"lector","clave":"una clave de ejemplo"}`. Usa el mismo formato en `POST /auth/login`. El nombre admite entre 3 y 50 letras ASCII, números, puntos, guiones y guiones bajos. La clave requiere de 12 a 256 caracteres. Guarda `access_token` en el almacén seguro del dispositivo. Las sesiones duran 30 días y `POST /auth/logout` revoca la sesión actual.
+
+Envía `Authorization: Bearer <access_token>` en las rutas personales. Los identificadores de la tabla se sustituyen por el número recibido al agregar el libro.
+
+| Petición | Resultado |
+|---|---|
+| `GET /novela?url=...` | Ficha pública con título, autor, portada, sinopsis, géneros, idioma, estado y total cuando la fuente lo indica. Los campos desconocidos pueden ser nulos. |
+| `GET /buscar?q=quijote&pagina=1` | Busca por nombre o autor en Gutendex y devuelve enlaces HTML de Gutenberg. Usa `fuente=biblioteca` para buscar solo entre tus libros. |
+| `POST /biblioteca` | Enviar `{"url":"https://www.gutenberg.org/ebooks/2000.html.images"}`. Devuelve la ficha con su `id`. |
+| `GET /biblioteca?favoritos=true` | Filtra por favoritos. Omite el parámetro para ver todos. Admite `q`. |
+| `GET /biblioteca/{id}` | Recupera la ficha y el progreso de lectura. |
+| `PATCH /biblioteca/{id}` | Acepta `{"favorito":true,"capitulo":"https://ejemplo.org/1","posicion":320}`. Los campos son opcionales. Usa un desplazamiento en caracteres desde el inicio del texto. Cambiar de capítulo reinicia la posición si se omite. |
+| `POST /biblioteca/{id}/actualizar` | La primera consulta registra el índice. Las siguientes devuelven enlaces descubiertos desde entonces en `nuevos`. Conserva el mismo `max_paginas` para comparar recorridos equivalentes. |
+| `GET /descargar?url=...` | Devuelve un archivo JSON con el texto de un capítulo accesible. La app debe guardar el archivo en el dispositivo y abrirlo localmente sin red. |
+| `DELETE /biblioteca/{id}` | Elimina el libro, su progreso y el registro de capítulos detectados de la cuenta. |
+
+La comprobación de novedades se ejecuta bajo demanda. Para leer capítulos de Gutenberg pasa la URL completa del elemento de `capitulos` mediante `URLSearchParams`, incluido el fragmento `#`. Los libros sin índice reconocido pueden aparecer como un único texto. El catálogo externo depende de la disponibilidad de [Gutendex](https://gutendex.com/).
+
+Las cuentas y bibliotecas usan `LECTURA_DB` (por defecto `/tmp/lectura.sqlite3`). El workflow monta el volumen Docker `scraper-datos` en `/datos` para ambas bases. Haz una copia de los datos previos a la primera sustitución del contenedor, porque el volumen no importa su sistema de archivos anterior.
+
 ## Integración con una app de lectura
 
 Consulta los esquemas de respuesta en [Swagger](http://localhost:8000/docs) o usa `/openapi.json` para generar un cliente. El usuario proporciona la URL pública del libro. La aplicación puede pedir el índice primero y cargar el capítulo seleccionado al tocarlo.
@@ -267,7 +289,7 @@ async function leer(base, capitulo) {
 
 Cada proceso admite cuatro extracciones simultáneas y reutiliza un Chromium con un contexto nuevo por página. La caché conserva hasta 32 documentos de hasta 500 000 caracteres durante 60 segundos. Se permiten peticiones HTTP y HTTPS a destinos públicos en sus puertos estándar. Cada descarga admite hasta 5 MB descomprimidos. Los sitios que requieren sesión, recursos no admitidos o interacción pueden devolver resultados incompletos.
 
-La API no tiene autenticación. Antes de exponerla a internet, restringe el acceso a diagnóstico, métricas y conocimiento, configura los orígenes CORS de tu app y limita el tráfico saliente en el despliegue. Evita enviar URLs con secretos.
+Las rutas de diagnóstico, métricas y conocimiento requieren la cabecera `X-Admin-Key` y quedan cerradas si no se configura `ADMIN_KEY`. Mantén esa clave fuera de la app. Configura `CORS_ORIGINS` con los orígenes web separados por comas (por defecto localhost en los puertos 5173 y 3000). Antes de exponerla a internet, usa HTTPS y limita las solicitudes por IP, especialmente en registro, login y las rutas públicas de extracción. Evita enviar URLs con secretos.
 
 SQLite usa por defecto `/tmp/conocimiento_scraper.sqlite3`. Configura `CONOCIMIENTO_DB` en un volumen persistente para conservar los datos al reemplazar el contenedor. Si la tabla está vacía se importa el JSON indicado por `CONOCIMIENTO_PATH` (por defecto `/tmp/conocimiento_scraper.json`). El original queda intacto. Para importar el archivo del repositorio en local, inicia con `CONOCIMIENTO_PATH=./conocimiento_scraper.json python run.py`.
 
