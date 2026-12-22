@@ -1,6 +1,8 @@
 from contextlib import asynccontextmanager
 from app.utils.browser import cerrar_navegador
-from fastapi import FastAPI
+from fastapi import FastAPI, Depends
+from fastapi.middleware.gzip import GZipMiddleware
+from app.core.access import acceso
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.endpoints import router
 import logging
@@ -23,9 +25,11 @@ app = FastAPI(title="AI Scraper", version="6.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:3000").split(","),
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
     expose_headers=["Retry-After"],
 )
 
-app.include_router(router)
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+app.include_router(router, dependencies=[Depends(acceso)])
+app.include_router(router, prefix="/api/v1", dependencies=[Depends(acceso)], include_in_schema=False)

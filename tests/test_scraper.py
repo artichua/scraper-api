@@ -85,3 +85,15 @@ class PruebasScraper(TestCase):
         datos = self.scraper.extraer_capitulos("https://www.gutenberg.org/ebooks/1.html.images", 1, True, 2)
         self.assertEqual([c["contenido"] for c in datos["capitulos"]], ["Texto uno", "Texto dos"])
         descarga.assert_called_once()
+
+    @patch("app.services.scraper_service.obtener_html")
+    def test_reaprender_rutas(self, descarga):
+        sitio = SitioAprendido("example.org", patron_url_capitulo="/antigua/")
+        self.base.registrar_resultado(sitio, True, aprendido=True)
+        descarga.return_value = '<a href="/nueva/1">Capítulo 1</a><a href="/nueva/2">Capítulo 2</a>'
+        resultado = self.scraper.extraer_capitulos("https://example.org/libro", 1)
+        self.assertEqual(resultado["total"], 2)
+        actualizado = self.base.obtener("example.org")
+        self.assertIn("/nueva/", actualizado.patron_url_capitulo)
+        self.assertEqual(actualizado.veces_usado, 2)
+        descarga.assert_called_once()

@@ -19,7 +19,7 @@ def ejecutar(ruta, url, funcion, *args):
     exito = False
     try:
         def procesar():
-            if not _cupos.acquire(blocking=False):
+            if not _cupos.acquire(timeout=1):
                 raise HTTPException(429, "Servidor ocupado", headers={"Retry-After": "5"})
             try:
                 dominio = "catalogos" if ruta == "buscar" else resolver(url)[0].hostname

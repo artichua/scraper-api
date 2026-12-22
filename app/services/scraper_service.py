@@ -20,7 +20,8 @@ def extraer_texto_dinamico(url: str, dominio: str, forzar_pw: bool = False, max_
     if gutenberg.es_libro(url):
         datos = gutenberg.leer(url)
         if datos.get("contenido"):
-            datos.update(idioma=idioma(datos["contenido"]), paginas=1, parcial=False)
+            datos.update(idioma=idioma(datos["contenido"]), paginas=1)
+            datos.setdefault("parcial", False)
         return datos
     return leer_paginas(url, lambda u: obtener_html(u, forzar_playwright=forzar_pw, sitio=dominio),
                         max_paginas)
@@ -93,6 +94,23 @@ class ScraperInteligente:
         soup = BeautifulSoup(html, "html.parser")
         
         caps = self._extraer_capitulos_soup(soup, url, sitio)
+        reaprendido = False
+        if html_inicial is None and (not caps or (
+                sitio.patron_url_capitulo and not any(
+                    re.search(sitio.patron_url_capitulo, c["url"], re.I) for c in caps))):
+            # Revisa la página actual sin contar otra extracción ni duplicar la descarga.
+            candidato = self.detector.aprender_de_sitio(url, html, reiniciar=True)
+            if candidato.requiere_playwright and not forzar_pw and not caps:
+                render = obtener_html(url, forzar_playwright=True, sitio=sitio.dominio)
+                if render:
+                    soup = BeautifulSoup(render, "html.parser")
+                    candidato = self.detector.aprender_de_sitio(url, render, reiniciar=True)
+                    candidato.requiere_playwright = True
+            alternativos = self._extraer_capitulos_soup(soup, url, candidato)
+            if alternativos and len(alternativos) >= len(caps):
+                sitio, caps = candidato, alternativos
+                forzar_pw = sitio.requiere_playwright
+                reaprendido = True
         for cap in caps:
             if cap["url"] in vistos:
                 duplicados += 1
@@ -138,7 +156,7 @@ class ScraperInteligente:
                 pagina_actual = siguiente
         
         confianza = conocimiento.registrar_resultado(
-            sitio, bool(todos_capitulos), aprendido=html_inicial is not None
+            sitio, bool(todos_capitulos), aprendido=html_inicial is not None or reaprendido
         )
         
         return {

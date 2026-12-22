@@ -6,6 +6,7 @@ from urllib.parse import quote, unquote, urldefrag, urlsplit
 from bs4 import BeautifulSoup
 
 from app.utils.browser import obtener_html
+from app.services.content import bloques_de, completar, texto_de
 
 
 def es_libro(url):
@@ -36,14 +37,14 @@ def _secciones(base, intervalo):
         if clave and clave in enlaces and not clave.lower().startswith(("fn", "note", "footnote")):
             actual = clave
             secciones[actual] = []
-        if actual and tag.name in ("p", "pre", "blockquote") and not tag.find_parent("blockquote"):
-            secciones[actual].append(" ".join(tag.stripped_strings))
+        if actual and tag.name in ("p", "pre", "blockquote", "img") and not tag.find_parent(["blockquote", "p", "pre"]):
+            secciones[actual].extend(bloques_de(tag, base))
 
-    textos = {k: (enlaces[k], "\n\n".join(v)) for k, v in secciones.items() if v}
+    textos = {k: (enlaces[k], v) for k, v in secciones.items() if v}
     if not textos:
-        texto = "\n\n".join(p.get_text(" ", strip=True) for p in soup.select("p,pre"))
-        if texto:
-            textos["libro"] = ("Texto completo", texto)
+        bloques = bloques_de(soup.body or soup, base)
+        if bloques:
+            textos["libro"] = ("Texto completo", bloques)
     return textos
 
 
@@ -60,4 +61,7 @@ def leer(url):
     parte = partes.get(unquote(clave))
     if not parte:
         return {"url": url, "acceso": "bloqueado", "mensaje": "Selecciona una sección del índice"}
-    return {"url": url, "acceso": "libre", "contenido": parte[1]}
+    contenido = texto_de(parte[1])
+    if not contenido:
+        return completar({"url": url, "acceso": "bloqueado", "mensaje": "Sección sin texto"}, parte[1])
+    return completar({"url": url, "acceso": "libre", "contenido": contenido}, parte[1])

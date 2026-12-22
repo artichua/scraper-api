@@ -80,9 +80,21 @@ docker run -p 8000:8000 -v scraper-datos:/datos -e CONOCIMIENTO_DB=/datos/sitios
 
 ### Descubrir libros
 
-`GET /buscar?q=quijote&pagina=1&fuente=todas` consulta en paralelo [Gutendex](https://gutendex.com/), [Wikisource en español](https://es.wikisource.org/) y [Open Library](https://openlibrary.org/dev/docs/api/search). Para consultar una sola fuente, usa `gutenberg`, `wikisource` u `openlibrary`.
+Usa `GET /buscar?q=quijote&pagina=1&fuente=todas` o indica una sola fuente. Cada adaptador se registra en `app/services/providers.py`.
 
-- Cada resultado identifica su `fuente`. Open Library devuelve enlaces de catálogo con `solo_ficha=true`. La disponibilidad del texto depende de cada obra y edición.
+| Fuente | Servicio | Alcance |
+|---|---|---|
+| `gutenberg` | [Gutendex](https://gutendex.com/) | Libros HTML y secciones |
+| `wikisource` | [Wikisource](https://es.wikisource.org/) | Obras y páginas en español |
+| `ciudadseva` | [Ciudad Seva](https://ciudadseva.com/) | Enlaces a textos en español |
+| `textos` | [Textos.info](https://www.textos.info/) | Sugerencias del catálogo en la primera página, solo fichas |
+| `openlibrary` | [Open Library](https://openlibrary.org/dev/docs/api/search) | Fichas bibliográficas |
+
+- `grupos` reúne coincidencias de título sin tildes, puntuación ni diferencias de mayúsculas. Los índices empiezan en cero y apuntan a `resultados`. Comprueba el autor y la edición antes de combinar libros homónimos.
+- `GET /alternativas?titulo=Quijote&excluir=...` devuelve candidatos de fuentes de lectura por título. El parámetro opcional `excluir` omite una URL. La disponibilidad del contenido depende de la página de destino.
+- `GET /fuentes` enumera las integraciones. `GET /fuentes/estado` informa de la última consulta externa en este proceso. Puede mostrar `sin_datos` si únicamente se ha usado la caché.
+- `GET /validar?url=...` comprueba el destino y si devuelve HTML. El modo `extraccion` indica que se intentará leer la página. Solo `/leer` confirma que se pudo recuperar texto.
+- `GET /novela` devuelve `finalizada` como verdadero, falso o nulo según el estado publicado. Si deja de coincidir el patrón de capítulos aprendido, el extractor vuelve a analizar la página y compara los candidatos.
 - `total` cuenta resultados en la página actual. La paginación se aplica por fuente. Una misma obra puede tener varias ediciones o proveedores.
 - Si falla un proveedor, se conservan los otros resultados y se informa en `fuentes_fallidas`. Si fallan todos, la respuesta es HTTP 502.
 - `GET /novela?url=...` intenta leer JSON-LD, Open Graph, Dublin Core y HTML. Incluye ISBN, editorial, fecha de publicación, idioma y otros campos opcionales. Los datos ausentes pueden ser nulos.
@@ -105,6 +117,30 @@ La comparación se hace al recibir la petición y usa el índice disponible en c
 ### Leer un capítulo en varias páginas
 
 `GET /leer?url=...&max_paginas=5` admite de 1 a 10 páginas. Sigue enlaces de continuación del mismo origen con indicadores de paginación como `?page=2` o `/page/2`, manteniendo la ruta del capítulo. Devuelve `paginas`, `idioma` y `parcial`. Si la continuación detectada falla, se repite o excede el límite, devuelve el texto recuperado con una advertencia. Algunos sitios usan controles JavaScript que no exponen enlaces reconocibles.
+
+### Texto e ilustraciones
+
+`GET /leer` conserva `contenido` como texto plano y añade una lista ordenada de `bloques`. Los tipos `titulo`, `parrafo` y `cita` contienen `fragmentos` con texto y estilos como `cursiva` y `negrita`. Los bloques `imagen` incluyen `url` y `alt`. Muestra el texto como datos y trata los enlaces de terceros como externos. La API no descarga los archivos de imagen. Usa `GET /capitulo/imagenes?url=...` para obtener solo los enlaces únicos. El indicador `parcial` también avisa ante algunas marcas de continuación al final del texto.
+
+### Solicitudes por lotes
+
+```bash
+curl -X POST http://localhost:8000/api/v1/capitulos/lote \
+  -H 'Content-Type: application/json' \
+  -d '{"urls":["https://es.wikisource.org/wiki/El_almohad%C3%B3n_de_pluma"],"max_paginas":2}'
+```
+
+Envía de 1 a 10 URL. Cada elemento admite hasta 5 páginas, con 2 por defecto. Los lotes conservan el orden, omiten URL idénticas y limitan el texto plano devuelto a 2 MB en total. Cada elemento informa de su propio error o acceso. Usa `/leer` para los bloques y las imágenes.
+
+Para ejecutar el mismo lote en segundo plano, envía el JSON a `POST /trabajos` y consulta `GET /trabajos/{id}` con el identificador recibido. Los estados son `pendiente`, `procesando`, `completado` y `error`. El identificador da acceso al resultado, así que mantenlo privado. La cola usa dos trabajadores y admite 16 trabajos, incluidos los completados que se conservan cinco minutos. Es local al proceso y se pierde al reiniciar. Usa un solo proceso o afinidad de solicitudes si dependes de esta cola.
+
+### Acceso y operación
+
+- Las rutas del extractor admiten el prefijo `/api/v1` y mantienen las rutas originales. `GET /health` permite comprobar el proceso sin consultar fuentes externas. Las respuestas de al menos 1024 bytes admiten gzip.
+- Configura `API_KEY` para exigir `X-API-Key` en las rutas del extractor. Si se omite, siguen abiertas. La comprobación de salud es pública. Mantén las claves en el servidor y usa HTTPS. Los diagnósticos también requieren `X-Admin-Key`.
+- `SOLICITUDES_MINUTO` limita las solicitudes por dirección IP y proceso (120 por defecto). Tras un proxy configura los remitentes de confianza. Se espera hasta un segundo para obtener uno de los cuatro cupos de extracción. Al saturarse, se devuelve 429 con `Retry-After`.
+- Cada proceso admite dos descargas concurrentes por host. Reintenta una vez ante errores temporales de transporte y HTTP 502, 503 o 504 sin `Retry-After`. Las respuestas 429 se respetan.
+- Para una prueba reproducible en la máquina local, ejecuta `PYTHONPATH=. python -B tests/load_local.py`. Usa Uvicorn en 127.0.0.1 con descargas simuladas y mide 96 peticiones con 12 clientes. La velocidad de los proveedores reales afecta al rendimiento en producción.
 
 ## Endpoints
 
@@ -266,7 +302,7 @@ El extractor recibe una consulta o URL pública y devuelve datos JSON. Solo mant
 
 | API de extracción | Futura aplicación |
 |---|---|
-| `GET /buscar?q=quijote&pagina=1` consulta tres catálogos | Mostrar resultados y buscar dentro de la biblioteca personal |
+| `GET /buscar?q=quijote&pagina=1` consulta cinco catálogos | Mostrar resultados y buscar dentro de la biblioteca personal |
 | `GET /novela?url=...` extrae la ficha disponible | Guardar libros, favoritos y listas |
 | `GET /capitulos/inteligente?url=...` devuelve el índice observado | Comparar índices, detectar novedades y notificar |
 | `GET /leer?url=...` devuelve texto accesible | Mostrar texto, guardar copias locales, marcadores y progreso |
@@ -310,7 +346,7 @@ async function leer(base, capitulo) {
 
 ## Operación
 
-Cada proceso agrupa peticiones idénticas simultáneas en una sola extracción. Admite cuatro trabajos distintos simultáneos y reutiliza un Chromium con un contexto nuevo por página. La caché conserva hasta 32 documentos de hasta 500 000 caracteres durante 60 segundos. Las búsquedas se guardan por fuente, consulta y página durante 180 segundos (128 entradas). El lector de Gutenberg reutiliza hasta tres índices en ventanas de cinco minutos. Se permiten peticiones HTTP y HTTPS a destinos públicos en sus puertos estándar. Cada descarga admite hasta 5 MB descomprimidos. Los sitios que requieren sesión, recursos no admitidos o interacción pueden devolver resultados incompletos.
+Cada proceso agrupa peticiones idénticas simultáneas en una sola extracción. Admite cuatro trabajos distintos simultáneos y reutiliza un Chromium con un contexto nuevo por página. La caché conserva hasta 32 documentos de hasta 500 000 caracteres durante 60 segundos. Las búsquedas se guardan por fuente, consulta y página durante 180 segundos en SQLite (hasta 256 entradas, con un máximo de 250 KB por entrada). El lector de Gutenberg reutiliza hasta tres índices en ventanas de cinco minutos. Se permiten peticiones HTTP y HTTPS a destinos públicos en sus puertos estándar. Cada descarga admite hasta 5 MB descomprimidos. Los sitios que requieren sesión, recursos no admitidos o interacción pueden devolver resultados incompletos.
 
 Las rutas de diagnóstico, métricas y conocimiento requieren la cabecera `X-Admin-Key` y quedan cerradas si no se configura `ADMIN_KEY`. Mantén esa clave fuera de la app. Configura `CORS_ORIGINS` con los orígenes web separados por comas (por defecto localhost en los puertos 5173 y 3000). Antes de exponerla a internet, usa HTTPS y limita las solicitudes por IP, especialmente en las rutas públicas de extracción. Evita enviar URLs con secretos.
 

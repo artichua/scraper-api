@@ -4,7 +4,8 @@ from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 from app.utils.language import idioma
-from app.utils.text_parser import encontrar_mejor_contenedor_texto, es_basura
+from app.utils.text_parser import encontrar_mejor_contenedor_texto
+from app.services.content import bloques_de, completar, texto_de
 
 
 def _base(url):
@@ -34,7 +35,7 @@ def continuacion(soup, actual):
 
 def leer_paginas(url, descargar, limite):
     actual = urldefrag(url).url
-    vistos, partes = set(), []
+    vistos, partes, bloques = set(), [], []
     aviso = None
     lang = None
     while actual:
@@ -63,20 +64,19 @@ def leer_paginas(url, descargar, limite):
         elemento = max(candidatos, key=lambda tag: len(tag.get_text(strip=True)), default=None)
         if not elemento:
             elemento = encontrar_mejor_contenedor_texto(soup) or soup.select_one("article, main")
-        lineas = []
-        if elemento:
-            for linea in elemento.get_text(separator="\n").splitlines():
-                texto = " ".join(linea.split())
-                if texto and not es_basura(texto):
-                    lineas.append(texto)
-        cuerpo = "\n\n".join(lineas)
+        nuevos = bloques_de(elemento, actual) if elemento else []
+        cuerpo = texto_de(nuevos)
+        if not cuerpo and nuevos:
+            bloques.extend(nuevos)
         if not cuerpo or cuerpo in partes:
             aviso = "Página vacía o repetida"
             break
         partes.append(cuerpo)
+        bloques.extend(nuevos)
         actual = siguiente
     contenido = "\n\n".join(partes)
     if len(contenido) <= 100:
-        return {"url": url, "acceso": "bloqueado", "mensaje": aviso or "Texto insuficiente"}
-    return {"url": url, "acceso": "libre", "contenido": contenido, "idioma": idioma(contenido) or idioma("", lang),
-            "paginas": len(partes), "parcial": bool(aviso), **({"mensaje": aviso} if aviso else {})}
+        return completar({"url": url, "acceso": "bloqueado", "mensaje": aviso or "Texto insuficiente"},
+                         [b for b in bloques if b["tipo"] == "imagen"])
+    return completar({"url": url, "acceso": "libre", "contenido": contenido, "idioma": idioma(contenido) or idioma("", lang),
+            "paginas": len(partes), "parcial": bool(aviso), **({"mensaje": aviso} if aviso else {})}, bloques)

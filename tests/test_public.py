@@ -1,6 +1,7 @@
 """Pruebas opcionales con las fuentes reales, aisladas de la base de producción."""
 import os
 from unittest import TestCase, skipUnless
+from unittest.mock import patch
 
 from app.services.books import ficha
 from app.services.search import buscar_todas
@@ -10,11 +11,12 @@ from app.utils.text_parser import obtener_dominio
 
 @skipUnless(os.getenv("PRUEBA_RED"), "Requiere acceso a catálogos públicos")
 class FuentesPublicas(TestCase):
+    @patch("app.services.search.catalogo", lambda clave, cargar: cargar())
     def test_busqueda(self):
         datos = buscar_todas("quijote", 1, "todas")
         self.assertEqual(datos["fuentes_fallidas"], [])
         self.assertEqual({l["fuente"] for l in datos["resultados"]},
-                         {"gutenberg", "wikisource", "openlibrary"})
+                         {"gutenberg", "wikisource", "openlibrary", "textos", "ciudadseva"})
 
     def test_gutenberg(self):
         url = "https://www.gutenberg.org/ebooks/2000.html.images"

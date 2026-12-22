@@ -69,10 +69,10 @@ class Extraccion(TestCase):
         def consultar(nombre, q, pagina):
             if nombre == "gutenberg":
                 raise TimeoutError()
-            return [{"titulo": "Libro"}]
+            return [{"titulo": "Libro", "url": "https://" + nombre + ".org"}]
         fuente.side_effect = consultar
         datos = buscar_todas("Libro", 1, "todas")
-        self.assertEqual(datos["total"], 2)
+        self.assertEqual(datos["total"], 4)
         self.assertEqual(datos["fuentes_fallidas"], ["gutenberg"])
 
     def test_rafaga(self):

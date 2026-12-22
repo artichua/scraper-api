@@ -1,4 +1,5 @@
 import asyncio
+from collections import OrderedDict
 import json
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
@@ -9,19 +10,21 @@ from app.core import monitor
 from app.utils.network import resolver, descargar, DestinoInvalido
 
 
-async def consultar(ruta, admin=None, **params):
+async def consultar(ruta, admin=None, body=None, key=None, **params):
     mensajes = []
 
     async def enviar(mensaje):
         mensajes.append(mensaje)
 
     async def recibir():
-        return {"type": "http.request", "body": b""}
+        return {"type": "http.request", "body": json.dumps(body).encode() if body is not None else b""}
 
     headers = [(b"content-type", b"application/json")]
+    if key:
+        headers.append((b"x-api-key", key.encode()))
     if admin:
         headers.append((b"x-admin-key", admin.encode()))
-    tarea = asyncio.create_task(app({"type": "http", "method": "GET", "path": ruta, "headers": headers,
+    tarea = asyncio.create_task(app({"type": "http", "method": "POST" if body is not None else "GET", "path": ruta, "headers": headers,
                "query_string": urlencode(params).encode()}, recibir, enviar))
     while not tarea.done():
         await asyncio.sleep(0.01)
@@ -45,6 +48,8 @@ class Api(IsolatedAsyncioTestCase):
     def test_redireccion(self, pool):
         respuesta = pool.return_value.urlopen.return_value.__enter__.return_value
         respuesta.get_redirect_location.return_value = "http://127.0.0.1/"
+        respuesta.status = 302
+        respuesta.headers = {"Location": "http://127.0.0.1/"}
         with self.assertRaises(DestinoInvalido):
             descargar("http://1.1.1.1/", {})
         pool.assert_called_once_with("1.1.1.1")
@@ -71,8 +76,11 @@ class Api(IsolatedAsyncioTestCase):
     def test_contrato_extractor(self):
         rutas = app.openapi()["paths"]
         self.assertEqual(set(rutas), {"/", "/buscar", "/novela", "/capitulos/inteligente",
-                                     "/actualizaciones", "/leer", "/debug", "/metricas", "/conocimiento"})
-        self.assertTrue(all(set(ruta) == {"get"} for ruta in rutas.values()))
+                                     "/actualizaciones", "/leer", "/debug", "/metricas", "/conocimiento",
+                                     "/health", "/fuentes", "/fuentes/estado", "/alternativas", "/validar",
+                                     "/capitulo/imagenes", "/capitulos/lote", "/trabajos", "/trabajos/{clave}"})
+        for nombre, ruta in rutas.items():
+            self.assertEqual(set(ruta), {"post"} if nombre in {"/capitulos/lote", "/trabajos"} else {"get"})
 
     @patch("app.services.books.obtener_html")
     async def test_ficha_publica(self, html):
@@ -85,6 +93,7 @@ class Api(IsolatedAsyncioTestCase):
         self.assertEqual(ficha["portada"], "https://1.1.1.1/foto.jpg")
 
     @patch("app.utils.network.socket.getaddrinfo", return_value=[(0, 0, 0, "", ("1.1.1.1", 443))])
+    @patch("app.services.search.catalogo", lambda k, cargar: cargar())
     @patch("app.services.books.descargar")
     async def test_busqueda_publica(self, descarga, dns):
         descarga.return_value.status_code = 200
@@ -113,3 +122,45 @@ class Api(IsolatedAsyncioTestCase):
         resultados = await asyncio.gather(*(consultar("/leer", url="https://1.1.1.1/obra/1") for _ in range(16)))
         self.assertTrue(all(estado == 200 and datos["acceso"] == "libre" for estado, datos in resultados))
         html.assert_called_once()
+
+    async def test_acceso(self):
+        with patch.dict("os.environ", API_KEY="abc"):
+            self.assertEqual((await consultar("/api/v1/health"))[0], 200)
+            self.assertEqual((await consultar("/fuentes"))[0], 401)
+            estado, datos = await consultar("/api/v1/fuentes", key="abc")
+            self.assertEqual(estado, 200)
+            self.assertEqual(len(datos), 5)
+        with patch("app.core.access._clientes", OrderedDict()), patch("app.core.access._LIMITE", 1):
+            self.assertEqual((await consultar("/fuentes"))[0], 200)
+            self.assertEqual((await consultar("/fuentes"))[0], 429)
+
+    @patch("app.services.scraper_service.obtener_html")
+    async def test_estructurado(self, cargar):
+        cargar.return_value = ('<article><h2>El bosque</h2><p>Un <em>día</em> de lluvia. ' +
+                               'En el bosque sonaban las gotas. ' * 10 +
+                               '</p><img src="/foto.jpg"><img src="javascript:alert(1)"></article>')
+        url = "https://1.1.1.1/obra"
+        _, datos = await consultar("/leer", url=url)
+        self.assertIn("Un día de lluvia.", datos["contenido"])
+        self.assertIn("cursiva", datos["bloques"][1]["fragmentos"][1]["estilos"])
+        _, fotos = await consultar("/capitulo/imagenes", url=url)
+        self.assertEqual(fotos["imagenes"], ["https://1.1.1.1/foto.jpg"])
+
+    @patch("app.services.scraper_service.obtener_html")
+    async def test_lotes(self, cargar):
+        cargar.return_value = "<article>" + "Una mañana de otoño. " * 20 + "</article>"
+        url = "https://1.1.1.1/obra"
+        lote = {"urls": [url, url, "http://127.0.0.1/"]}
+        estado, datos = await consultar("/capitulos/lote", body=lote)
+        self.assertEqual(estado, 200)
+        self.assertEqual(datos["total"], 2)
+        self.assertEqual(datos["resultados"][0]["acceso"], "libre")
+        self.assertEqual(datos["resultados"][1]["codigo"], 422)
+        self.assertEqual((await consultar("/capitulos/lote", body={"urls": [url]*11}))[0], 422)
+        estado, ticket = await consultar("/trabajos", body=lote)
+        self.assertEqual(estado, 202)
+        for _ in range(50):
+            _, trabajo = await consultar("/trabajos/" + ticket["id"])
+            if trabajo["estado"] == "completado":
+                break
+        self.assertEqual(trabajo["resultado"], datos)

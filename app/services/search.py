@@ -1,59 +1,76 @@
+import re
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import quote, urlencode
+from datetime import datetime, timezone
+from threading import Lock
+from time import monotonic
 
 from fastapi import HTTPException
 
-from app.services.books import buscar_publicos
+from app.core.catalog_cache import catalogo
+from app.services.providers import PROVEEDORES
 from app.utils.cache import Cache
-from app.utils.network import descargar, AGENTE
 
 _pool = ThreadPoolExecutor(max_workers=6)
-_cache = Cache(128, 180)
+_cache = Cache(0, 0)
+_lock = Lock()
+_estado = {}
 
 
-def _consultar(fuente, q, pagina):
-    if fuente == "gutenberg":
-        url = "https://gutendex.com/books/?" + urlencode({"search": q} if pagina == 1 else {"search": q, "page": pagina})
-        return buscar_publicos(url)["resultados"]
-    if fuente == "wikisource":
-        url = "https://es.wikisource.org/w/api.php?" + urlencode({
-            "action": "query", "list": "search", "srsearch": q, "format": "json",
-            "sroffset": (pagina-1)*10, "srnamespace": 0})
-    else:
-        url = "https://openlibrary.org/search.json?" + urlencode({
-            "q": q, "page": pagina, "limit": 10, "fields": "key,title,author_name,cover_i"})
-    r = descargar(url, {"Accept": "application/json", "User-Agent": AGENTE}, timeout=8)
-    if r.status_code != 200:
-        raise ValueError("Fuente no disponible")
-    data = r.json()
-    if fuente == "wikisource":
-        return [{"titulo": item["title"], "url": "https://es.wikisource.org/wiki/" +
-                 quote(item["title"].replace(" ", "_"), safe="/:"),
-                 "autor": None, "portada": None} for item in data["query"]["search"]]
-    return [{"titulo": item["title"], "url": "https://openlibrary.org" + item["key"],
-             "autor": ", ".join(item.get("author_name", [])) or None,
-             "portada": f"https://covers.openlibrary.org/b/id/{item['cover_i']}-M.jpg"
-                        if item.get("cover_i") else None}
-            for item in data["docs"] if item.get("key", "").startswith("/works/")]
+def normalizar(texto):
+    letras = unicodedata.normalize("NFKD", texto.casefold())
+    return " ".join(re.findall(r"[^\W_]+", "".join(c for c in letras if not unicodedata.combining(c))))
+
+
+def fuentes(estado=False):
+    with _lock:
+        return [{"id": k, "nombre": p.nombre, "dominio": p.dominio, "solo_ficha": p.solo_ficha,
+                 **(_estado.get(k, {"estado": "sin_datos"}) if estado else {})}
+                for k, p in PROVEEDORES.items()]
+
+
+def _consultar(nombre, q, pagina):
+    inicio = monotonic()
+    estado = "error"
+    try:
+        libros = PROVEEDORES[nombre].buscar(q, pagina)
+        estado = "disponible"
+        return libros
+    finally:
+        with _lock:
+            _estado[nombre] = {"estado": estado, "fecha": datetime.now(timezone.utc).isoformat(),
+                               "duracion_ms": round((monotonic()-inicio)*1000)}
 
 
 def _fuente(nombre, q, pagina):
-    return _cache.obtener((nombre, q, pagina), lambda: _consultar(nombre, q, pagina), lambda _: True)
+    clave = (nombre, q, pagina)
+    return _cache.obtener(clave, lambda: catalogo(clave, lambda: _consultar(*clave)), lambda _: False)
 
 
 def buscar_todas(q, pagina, fuente):
-    nombres = ["gutenberg", "wikisource", "openlibrary"] if fuente == "todas" else [fuente]
+    q = " ".join(q.split())
+    nombres = list(PROVEEDORES) if fuente == "todas" else [fuente]
+    if len(q) < 2 or any(n not in PROVEEDORES for n in nombres):
+        raise HTTPException(422, "Consulta o fuente inválida")
     tareas = {nombre: _pool.submit(_fuente, nombre, q, pagina) for nombre in nombres}
-    resultados, fallos = [], []
+    resultados, fallos, vistos = [], [], set()
+    grupos = {}
     for nombre, tarea in tareas.items():
         try:
             libros = tarea.result()
         except Exception:
             fallos.append(nombre)
             continue
-        resultados.extend(dict(libro, fuente=nombre, solo_ficha=nombre == "openlibrary")
-                          for libro in libros)
+        for libro in libros:
+            if libro["url"] in vistos:
+                continue
+            vistos.add(libro["url"])
+            clave = normalizar(libro["titulo"]) or libro["url"]
+            grupos.setdefault(clave, []).append(len(resultados))
+            resultados.append(dict(libro, fuente=nombre, solo_ficha=PROVEEDORES[nombre].solo_ficha,
+                                   titulo_normalizado=clave))
     if len(fallos) == len(nombres):
         raise HTTPException(502, "No se pudo consultar el catálogo")
     return {"total": len(resultados), "pagina": pagina, "resultados": resultados,
+            "grupos": [{"titulo": k, "indices": v} for k, v in grupos.items()],
             "fuentes_fallidas": fallos}

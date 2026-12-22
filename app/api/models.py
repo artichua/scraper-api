@@ -30,7 +30,21 @@ class Indice(BaseModel):
     book_id: str | None = None
 
 
+class Fragmento(BaseModel):
+    texto: str
+    estilos: list[Literal["negrita", "cursiva"]]
+
+
+class Bloque(BaseModel):
+    tipo: Literal["parrafo", "cita", "titulo", "imagen"]
+    fragmentos: list[Fragmento] | None = None
+    url: str | None = None
+    alt: str | None = None
+
+
 class Lectura(BaseModel):
+    bloques: list[Bloque] = Field(default_factory=list)
+    imagenes: list[str] = Field(default_factory=list)
     idioma: str | None = None
     paginas: int | None = None
     parcial: bool = False
@@ -42,6 +56,7 @@ class Lectura(BaseModel):
 
 
 class Novela(BaseModel):
+    finalizada: bool | None = None
     url: str
     titulo: str
     autor: str | None = None

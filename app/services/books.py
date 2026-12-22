@@ -69,8 +69,16 @@ def ficha(url):
     resumen = resumen or leer(".synopsis, .sinopsis, [itemprop=description], .summary__content, #product_description + p")
     declarado = libro.get("inLanguage") or leer('meta[name="dc.language"], [itemprop=inLanguage]')
     muestra = resumen or soup.get_text(" ", strip=True)[:5000]
+    estado = campo("creativeWorkStatus", ".status, .estado, [itemprop=creativeWorkStatus]")
+    finalizada = None
+    if estado:
+        if re.search(r"\b(en curso|publicando|ongoing|en progreso|incomplet[ao]|no finalizad[ao])\b", estado, re.I):
+            finalizada = False
+        elif re.search(r"\b(finalizad[ao]|complet[ao]|completed|finished|terminad[ao])\b", estado, re.I):
+            finalizada = True
     return {
         "url": url,
+        "finalizada": finalizada,
         "isbn": campo("isbn", '[itemprop=isbn], meta[property="book:isbn"]'),
         "editorial": campo("publisher", '[itemprop=publisher], meta[name="dc.publisher"]'),
         "fecha_publicacion": campo("datePublished", '[itemprop=datePublished], meta[property="book:release_date"]'),
@@ -80,7 +88,7 @@ def ficha(url):
         "sinopsis": resumen,
         "generos": list(dict.fromkeys(g.strip() for valor in generos for g in re.split("[,;]", valor) if g.strip())),
         "idioma": idioma(muestra, declarado) or idioma("", soup.html and soup.html.get("lang")),
-        "estado": campo("creativeWorkStatus", ".status, .estado"),
+        "estado": estado,
         "total_capitulos": int(total) if re.fullmatch(r"[0-9]{1,9}", total) else None,
     }
 

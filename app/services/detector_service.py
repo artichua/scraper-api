@@ -69,7 +69,7 @@ class DetectorInteligente:
             texto = a.get_text(strip=True).lower()
             
             # Palabras FUERTES que indican capítulo para usar en el aprendizaje
-            palabras_capitulo = ["chapter", "capitulo", "episode", "part", "parte"]
+            palabras_capitulo = ["chapter", "capitulo", "capítulo", "episode", "part", "parte"]
             if any(p in texto for p in palabras_capitulo):
                 urls_capitulos.append(href)
         
@@ -146,14 +146,14 @@ class DetectorInteligente:
         else:
             return elemento.name
     
-    def aprender_de_sitio(self, url: str, html: str) -> SitioAprendido:
+    def aprender_de_sitio(self, url: str, html: str, reiniciar: bool = False) -> SitioAprendido:
         """Prepara el aprendizaje para guardarlo al finalizar la extracción"""
         dominio = obtener_dominio(url)
         soup = BeautifulSoup(html, "html.parser")
         
         analisis = self.analizar_estructura(soup, url)
         
-        sitio = conocimiento.obtener(dominio)
+        sitio = None if reiniciar else conocimiento.obtener(dominio)
         if sitio is None:
             sitio = SitioAprendido(dominio=dominio)
         
