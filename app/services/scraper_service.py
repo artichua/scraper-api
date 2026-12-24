@@ -152,8 +152,9 @@ class ScraperInteligente:
                         todos_capitulos.append(cap)
                         nuevos += 1
                 
-                if nuevos == 0:
-                    break
+                # Una página puede repetir enlaces ya vistos y aun así tener
+                # una continuación válida. La URL siguiente y el conjunto de
+                # páginas visitadas determinan cuándo terminó el índice.
                 pagina_actual = siguiente
             else:
                 paginacion_limitada = self._obtener_siguiente_pagina(
@@ -293,12 +294,19 @@ class ScraperInteligente:
                 return None
             return urljoin(base, href)
 
-        enlace = soup.select_one('a[rel~=next][href], link[rel~=next][href]')
+        enlace = soup.select_one(
+            'a[rel~=next][href], link[rel~=next][href], '
+            'a.next[href], a.next-page[href], a.pagination-next[href]'
+        )
         siguiente = valida(enlace)
         if siguiente:
             return siguiente
 
-        textos = re.compile(r"\b(?:next|siguiente|older|m[aá]s antigu[oa])\b|[→»›]", re.I)
+        textos = re.compile(
+            r"\b(?:next(?:\s+page)?|siguiente(?:\s+p[aá]gina)?|older|"
+            r"m[aá]s antigu[oa])\b|[→»›]",
+            re.I,
+        )
         for a in soup.select("a[href]"):
             texto = " ".join([
                 a.get_text(" ", strip=True), a.get("aria-label", ""), a.get("title", "")
@@ -313,7 +321,8 @@ class ScraperInteligente:
         def numero_pagina(enlace_url):
             parsed = urlsplit(enlace_url)
             match = re.search(
-                r"/(?:page|pagina)/(\d+)(?:/|$)|[?&](?:page|pagina|pg|pageno)=(\d+)",
+                r"/(?:page|pagina)[/_-](\d+)(?:/|$)|"
+                r"[?&](?:page|pagina|pg|pageno)=(\d+)",
                 parsed.path + ("&" + parsed.query if parsed.query else ""), re.I,
             )
             return int(match.group(1) or match.group(2)) if match else None
@@ -471,7 +480,10 @@ class ScraperInteligente:
         caps_catalogo = []
         vistos = set()
 
-        for pagina in range(1, max_paginas + 1):
+        # Se admiten índices de catálogo que comienzan en 0 y en 1. Probar el
+        # índice 0 no elimina la secuencia normal: si no existe, se continúa
+        # con la página 1.
+        for pagina in range(0, max_paginas + 1):
             api_url = f"{base}/book_catalog/{id_libro}/{pagina}"
             logger.info(f"Consultando catálogo paginado: {api_url}")
 
@@ -483,20 +495,47 @@ class ScraperInteligente:
                 }, timeout=15)
 
                 if r.status_code != 200:
+                    if pagina == 0:
+                        continue
                     break
 
                 content_type = r.headers.get("Content-Type", "")
                 if "json" in content_type:
                     data = r.json()
-                    # Intentar extraer capítulos del JSON (estructura variable según el sitio)
-                    items = []
-                    if isinstance(data, list):
-                        items = data
-                    elif isinstance(data, dict):
-                        for key in ("chapters", "capitulos", "items", "data", "list"):
-                            if key in data and isinstance(data[key], list):
-                                items = data[key]
-                                break
+
+                    def items_json(value):
+                        """Acepta respuestas planas y envoltorios JSON anidados."""
+                        if isinstance(value, list):
+                            resultado = []
+                            for elemento in value:
+                                if isinstance(elemento, dict) and isinstance(
+                                    elemento.get("chapterItems"), list
+                                ):
+                                    resultado.extend(elemento["chapterItems"])
+                                elif isinstance(elemento, dict) and isinstance(
+                                    elemento.get("volumeItems"), list
+                                ):
+                                    for volumen in elemento["volumeItems"]:
+                                        resultado.extend(
+                                            volumen.get("chapterItems", [])
+                                            if isinstance(volumen, dict) else []
+                                        )
+                                else:
+                                    resultado.append(elemento)
+                            return resultado
+                        if not isinstance(value, dict):
+                            return []
+                        for key in (
+                            "chapterItems", "volumeItems", "chapters", "capitulos", "items",
+                            "list", "data", "result", "results", "payload",
+                        ):
+                            if key in value:
+                                encontrados = items_json(value[key])
+                                if encontrados:
+                                    return encontrados
+                        return []
+
+                    items = items_json(data)
                     
                     nuevos = 0
                     for item in items:
@@ -509,13 +548,17 @@ class ScraperInteligente:
                             caps_catalogo.append({"titulo": str(titulo)[:120], "url": cap_url})
                             nuevos += 1
                     
-                    if nuevos == 0:
+                    if not items:
+                        if pagina == 0:
+                            continue
                         break
 
                 else:
                     # Respuesta HTML — parsear con BeautifulSoup
                     html = r.text
                     if not html or len(html) < 200:
+                        if pagina == 0:
+                            continue
                         break
                     soup_pag = BeautifulSoup(html, "html.parser")
                     caps = self._extraer_capitulos_soup(soup_pag, url_libro, sitio)
@@ -525,7 +568,9 @@ class ScraperInteligente:
                             vistos.add(cap["url"])
                             caps_catalogo.append(cap)
                             nuevos += 1
-                    if nuevos == 0:
+                    if not caps:
+                        if pagina == 0:
+                            continue
                         break
 
             except Exception as e:

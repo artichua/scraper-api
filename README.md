@@ -167,7 +167,7 @@ Lista los capítulos de un libro dado su URL.
 | Parámetro | Tipo | Default | Descripción |
 |-----------|------|---------|-------------|
 | `url` | `string` | requerido | URL del libro o índice de capítulos |
-| `max_paginas` | `int` | `10` | Entre 1 y 20 páginas por recorrido |
+| `max_paginas` | `int` | `100` | Entre 1 y 100 páginas por recorrido |
 | `extraer_texto` | `bool` | `false` | Si `true`, extrae el texto de los primeros capítulos |
 | `max_textos` | `int` | `3` | Entre 1 y 10 intentos cuando `extraer_texto=true` |
 

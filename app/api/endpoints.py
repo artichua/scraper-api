@@ -60,7 +60,7 @@ def inicio():
 @router.get("/capitulos/inteligente", response_model=Indice, response_model_exclude_unset=True)
 def listar_capitulos_inteligente(
     url: str, 
-    max_paginas: int = Query(20, ge=1, le=20),
+    max_paginas: int = Query(100, ge=1, le=100),
     extraer_texto: bool = Query(False, description="Extraer texto de los primeros capítulos"), 
     max_textos: int = Query(3, ge=1, le=10, description="Máximo de capítulos a extraer texto completo")
 ):
@@ -152,7 +152,7 @@ def buscar(q: str = Query(min_length=2, max_length=150),
 
 @router.get("/actualizaciones")
 def actualizaciones(url: str, ultimo_capitulo: float = Query(ge=0, allow_inf_nan=False),
-                    volumen: int | None = Query(None, ge=0), max_paginas: int = Query(10, ge=1, le=20)):
+                    volumen: int | None = Query(None, ge=0), max_paginas: int = Query(100, ge=1, le=100)):
     datos = ejecutar("actualizaciones", url, scraper_inteligente.extraer_capitulos, max_paginas)
     if datos.get("error"):
         raise HTTPException(502, datos["error"])

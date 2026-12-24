@@ -55,7 +55,7 @@ class Api(IsolatedAsyncioTestCase):
         pool.assert_called_once_with("1.1.1.1")
 
     async def test_limites(self):
-        for parametros in ({"max_paginas": 21}, {"max_textos": 0}):
+        for parametros in ({"max_paginas": 101}, {"max_textos": 0}):
             estado, _ = await consultar("/capitulos/inteligente", url="https://example.org", **parametros)
             self.assertEqual(estado, 422)
         with patch.object(monitor._cupos, "acquire", return_value=False):

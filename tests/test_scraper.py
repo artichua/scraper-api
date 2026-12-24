@@ -125,6 +125,29 @@ class PruebasScraper(TestCase):
         ])
         descarga.assert_called_once()
 
+    @patch("app.services.scraper_service.obtener_html")
+    def test_no_se_detiene_si_una_pagina_repite_capitulos(self, descarga):
+        pagina_uno = """
+        <div class="chapter-list"><a href="/c/1">Capítulo 1</a></div>
+        <a class="next-page" href="/libro?page=2">Siguiente página</a>
+        """
+        pagina_dos = """
+        <div class="chapter-list"><a href="/c/1">Capítulo 1</a></div>
+        <a class="next-page" href="/libro?page=3">Siguiente página</a>
+        """
+        pagina_tres = """
+        <div class="chapter-list"><a href="/c/2">Capítulo 2</a></div>
+        """
+        descarga.side_effect = [pagina_dos, pagina_tres]
+        resultado = self.scraper._extraer_con_conocimiento(
+            "https://example.org/libro", SitioAprendido("example.org"), 4,
+            html_inicial=pagina_uno,
+        )
+        self.assertEqual([c["url"] for c in resultado["capitulos"]], [
+            "https://example.org/c/1", "https://example.org/c/2",
+        ])
+        self.assertEqual(descarga.call_count, 2)
+
     def test_siguiente_pagina_con_texto_dentro_de_span(self):
         soup = BeautifulSoup(
             '<a href="/lista/2"><span>Siguiente</span></a>', "html.parser"
