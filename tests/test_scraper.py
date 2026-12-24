@@ -4,6 +4,8 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+from bs4 import BeautifulSoup
+
 from app.core.knowledge import BaseConocimiento, SitioAprendido
 from app.services.scraper_service import ScraperInteligente
 from app.utils.text_parser import obtener_dominio
@@ -97,3 +99,37 @@ class PruebasScraper(TestCase):
         self.assertIn("/nueva/", actualizado.patron_url_capitulo)
         self.assertEqual(actualizado.veces_usado, 2)
         descarga.assert_called_once()
+
+    @patch("app.services.scraper_service.obtener_html")
+    def test_recoge_paginas_numeradas_y_enlaces_con_span(self, descarga):
+        pagina_uno = """
+        <div class="chapter-list">
+          <a href="/c/1">1</a><a href="/c/2">2</a>
+        </div>
+        <div class="pagination"><a href="/libro?page=2"><span>2</span></a></div>
+        """
+        pagina_dos = """
+        <div class="chapter-list">
+          <a href="/c/3">3</a><a href="/c/4">4</a>
+        </div>
+        """
+        descarga.return_value = pagina_dos
+        resultado = self.scraper._extraer_con_conocimiento(
+            "https://example.org/libro", SitioAprendido("example.org"), 3,
+            html_inicial=pagina_uno,
+        )
+        self.assertEqual(resultado["total"], 4)
+        self.assertEqual([c["url"] for c in resultado["capitulos"]], [
+            "https://example.org/c/1", "https://example.org/c/2",
+            "https://example.org/c/3", "https://example.org/c/4",
+        ])
+        descarga.assert_called_once()
+
+    def test_siguiente_pagina_con_texto_dentro_de_span(self):
+        soup = BeautifulSoup(
+            '<a href="/lista/2"><span>Siguiente</span></a>', "html.parser"
+        )
+        siguiente = self.scraper._obtener_siguiente_pagina(
+            soup, "https://example.org/lista/1", SitioAprendido("example.org")
+        )
+        self.assertEqual(siguiente, "https://example.org/lista/2")

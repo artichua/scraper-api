@@ -28,6 +28,7 @@ class Indice(BaseModel):
     confianza: float | None = None
     fuente: str | None = None
     book_id: str | None = None
+    paginacion_limitada: bool = False
 
 
 class Fragmento(BaseModel):

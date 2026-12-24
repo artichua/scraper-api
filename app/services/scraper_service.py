@@ -120,6 +120,7 @@ class ScraperInteligente:
         
         # Intentar paginación via API de catálogo (ej. buenovela: /book_catalog/{ID}/{pagina})
         id_libro = self._extraer_id_libro(url)
+        paginacion_limitada = False
         if id_libro:
             caps_catalogo = self._extraer_catalogo_paginado(url, id_libro, forzar_pw, sitio, max_paginas)
             for cap in caps_catalogo:
@@ -128,12 +129,12 @@ class ScraperInteligente:
                 else:
                     vistos.add(cap["url"])
                     todos_capitulos.append(cap)
-        elif sitio.tipo_paginacion != "ninguno" or soup.select_one("[rel~=next]"):
+        else:
             paginas_vistas = {url}
             pagina_actual = url
             for _ in range(max_paginas - 1):
                 siguiente = self._obtener_siguiente_pagina(soup, pagina_actual, sitio)
-                if not siguiente or siguiente in paginas_vistas or siguiente in vistos:
+                if not siguiente or siguiente in paginas_vistas:
                     break
                 
                 paginas_vistas.add(siguiente)
@@ -154,6 +155,10 @@ class ScraperInteligente:
                 if nuevos == 0:
                     break
                 pagina_actual = siguiente
+            else:
+                paginacion_limitada = self._obtener_siguiente_pagina(
+                    soup, pagina_actual, sitio
+                ) is not None
         
         confianza = conocimiento.registrar_resultado(
             sitio, bool(todos_capitulos), aprendido=html_inicial is not None or reaprendido
@@ -164,7 +169,8 @@ class ScraperInteligente:
             "capitulos": todos_capitulos,
             "aprendido_de": sitio.dominio,
             "duplicados": duplicados,
-            "confianza": confianza
+            "confianza": confianza,
+            "paginacion_limitada": paginacion_limitada,
         }
     
     def _extraer_y_aprender(self, url: str, max_paginas: int) -> Dict:
@@ -233,10 +239,18 @@ class ScraperInteligente:
                 continue
             if "next" in a.get("rel", []) or "prev" in a.get("rel", []):
                 continue
+            en_lista_de_capitulos = bool(a.find_parent(
+                class_=re.compile(r"chapter|capitulo|episode|chapters", re.I)
+            ))
+            titulo_numerico = bool(re.fullmatch(
+                r"\s*(?:#\s*)?\d{1,8}(?:[.,]\d{1,4})?\s*", texto_titulo
+            ))
             es_capitulo = bool(
                 CAP.search(texto_titulo) or CAP.search(ruta.rsplit("/", 1)[-1])
                 or re.match(r"^(?:pr[oó]logo|ep[ií]logo|prologue|epilogue|interludio|side story)\b", texto_lower)
                 or re.match(r"^(?:\d{1,5}[.):-]\s+|第\d+[章話])", texto_titulo)
+                or titulo_numerico
+                or en_lista_de_capitulos
                 or (raiz and "mw-parser-output" not in raiz.get("class", []))
                 or (sitio and sitio.patron_url_capitulo and re.search(sitio.patron_url_capitulo, url_abs, re.I))
             )
@@ -268,22 +282,48 @@ class ScraperInteligente:
     
     def _obtener_siguiente_pagina(self, soup: BeautifulSoup, url_actual: str, sitio: SitioAprendido) -> Optional[str]:
         base = url_actual
+        actual = urlsplit(url_actual)
+
+        def valida(enlace):
+            href = enlace.get("href") if enlace else None
+            if not href:
+                return None
+            destino = urlsplit(urljoin(base, href))
+            if (destino.scheme, destino.netloc) != (actual.scheme, actual.netloc):
+                return None
+            return urljoin(base, href)
+
         enlace = soup.select_one('a[rel~=next][href], link[rel~=next][href]')
-        if enlace:
-            return urljoin(base, enlace["href"])
-        
-        if sitio.tipo_paginacion == "boton":
-            textos = ["next", "siguiente", "older", "→", "»", "›"]
-            for texto in textos:
-                btn = soup.find("a", string=re.compile(texto, re.IGNORECASE))
-                if btn and btn.get("href"):
-                    return urljoin(base, btn["href"])
-        
-        elif sitio.tipo_paginacion == "url" and sitio.patron_paginacion:
-            for a in soup.find_all("a", href=True):
-                if re.search(sitio.patron_paginacion, a["href"]):
-                    return urljoin(base, a["href"])
-        
+        siguiente = valida(enlace)
+        if siguiente:
+            return siguiente
+
+        textos = re.compile(r"\b(?:next|siguiente|older|m[aá]s antigu[oa])\b|[→»›]", re.I)
+        for a in soup.select("a[href]"):
+            texto = " ".join([
+                a.get_text(" ", strip=True), a.get("aria-label", ""), a.get("title", "")
+            ]).strip()
+            if textos.search(texto) and not re.search(
+                r"cap[ií]tulo|chapter|episode|episodio", texto, re.I
+            ):
+                siguiente = valida(a)
+                if siguiente:
+                    return siguiente
+
+        def numero_pagina(enlace_url):
+            parsed = urlsplit(enlace_url)
+            match = re.search(
+                r"/(?:page|pagina)/(\d+)(?:/|$)|[?&](?:page|pagina|pg|pageno)=(\d+)",
+                parsed.path + ("&" + parsed.query if parsed.query else ""), re.I,
+            )
+            return int(match.group(1) or match.group(2)) if match else None
+
+        pagina_actual = numero_pagina(url_actual) or 1
+        objetivo = pagina_actual + 1
+        for a in soup.select("a[href]"):
+            candidato = valida(a)
+            if candidato and numero_pagina(candidato) == objetivo:
+                return candidato
         return None
 
     def _normalizar_url(self, url: str) -> str:

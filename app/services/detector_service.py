@@ -118,7 +118,10 @@ class DetectorInteligente:
                 break
         
         if analisis["tipo_paginacion"] == "ninguno":
-            patrones_paginacion = [r'/page/\d+', r'/paginapage=\d+', r'/\?page=\d+', r'/pagina/\d+']
+            patrones_paginacion = [
+                r'/(?:page|pagina)/\d+',
+                r'[?&](?:page|pagina|pg|pageno)=\d+',
+            ]
             for a in soup.find_all("a", href=True):
                 for patron in patrones_paginacion:
                     if re.search(patron, a["href"]):

@@ -60,7 +60,7 @@ def inicio():
 @router.get("/capitulos/inteligente", response_model=Indice, response_model_exclude_unset=True)
 def listar_capitulos_inteligente(
     url: str, 
-    max_paginas: int = Query(10, ge=1, le=20),
+    max_paginas: int = Query(20, ge=1, le=20),
     extraer_texto: bool = Query(False, description="Extraer texto de los primeros capítulos"), 
     max_textos: int = Query(3, ge=1, le=10, description="Máximo de capítulos a extraer texto completo")
 ):
