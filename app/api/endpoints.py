@@ -14,7 +14,7 @@ from app.core.monitor import ejecutar, metricas
 from app.services.books import ficha
 from app.services.providers import PROVEEDORES
 from app.services.scraper_service import scraper_inteligente, extraer_texto_dinamico
-from app.services.search import buscar_todas, fuentes, normalizar
+from app.services.search import buscar_en_pagina, buscar_todas, fuentes, normalizar
 from app.utils.browser import obtener_html
 from app.utils.text_parser import obtener_dominio
 
@@ -49,6 +49,7 @@ def inicio():
             "novela": "GET /novela?url=<url>",
             "actualizaciones": "GET /actualizaciones?url=<url>&ultimo_capitulo=1",
             "buscar": "GET /buscar?q=<titulo>",
+            "buscar_catalogo": "GET /buscar/pagina?url=<catalogo>&q=<titulo>",
             "listar_capitulos_inteligente": "GET /capitulos/inteligente?url=<url>&extraer_texto=true",
             "conocimiento": "GET /conocimiento",
             "leer_capitulo": "GET /leer?url=<url>",
@@ -148,6 +149,15 @@ def buscar(q: str = Query(min_length=2, max_length=150),
            pagina: int = Query(1, ge=1, le=100),
            fuente: str = Query("todas", json_schema_extra={"enum": ["todas", *PROVEEDORES]})):
     return ejecutar("buscar", q, buscar_todas, pagina, fuente)
+
+
+@router.get("/buscar/pagina")
+def buscar_pagina(
+    url: str,
+    q: str = Query(min_length=1, max_length=150),
+    max_resultados: int = Query(100, ge=1, le=200),
+):
+    return ejecutar("buscar_catalogo", url, buscar_en_pagina, q, max_resultados)
 
 
 @router.get("/actualizaciones")

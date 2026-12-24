@@ -75,7 +75,7 @@ class Api(IsolatedAsyncioTestCase):
 
     def test_contrato_extractor(self):
         rutas = app.openapi()["paths"]
-        self.assertEqual(set(rutas), {"/", "/buscar", "/novela", "/capitulos/inteligente",
+        self.assertEqual(set(rutas), {"/", "/buscar", "/buscar/pagina", "/novela", "/capitulos/inteligente",
                                      "/actualizaciones", "/leer", "/debug", "/metricas", "/conocimiento",
                                      "/health", "/fuentes", "/fuentes/estado", "/alternativas", "/validar",
                                      "/capitulo/imagenes", "/capitulos/lote", "/trabajos", "/trabajos/{clave}"})
@@ -103,6 +103,27 @@ class Api(IsolatedAsyncioTestCase):
         estado, datos = await consultar("/buscar", q="quijote simulado", fuente="gutenberg")
         self.assertEqual(estado, 200)
         self.assertEqual(datos["resultados"][0]["autor"], "Cervantes")
+
+    @patch("app.services.search.obtener_html")
+    async def test_busqueda_en_catalogo_proporcionado(self, html):
+        html.return_value = """
+        <main>
+          <article class="book-card">
+            <a href="/obra/luna"><h2>La luna de invierno</h2><img src="/luna.jpg"></a>
+            <p class="sinopsis">Una historia de magia y nieve.</p>
+          </article>
+          <article class="book-card"><a href="/obra/sol">El sol rojo</a></article>
+          <a href="/obra/luna/capitulo-1">Capítulo 1</a>
+        </main>
+        """
+        estado, datos = await consultar(
+            "/buscar/pagina", url="https://1.1.1.1/catalogo", q="invierno"
+        )
+        self.assertEqual(estado, 200)
+        self.assertEqual(datos["total"], 1)
+        self.assertEqual(datos["resultados"][0]["titulo"], "La luna de invierno")
+        self.assertEqual(datos["resultados"][0]["portada"], "https://1.1.1.1/luna.jpg")
+        self.assertIn("magia", datos["resultados"][0]["sinopsis"])
 
     @patch("app.api.endpoints.scraper_inteligente.extraer_capitulos")
     async def test_actualizaciones(self, indice):

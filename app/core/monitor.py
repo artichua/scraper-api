@@ -15,14 +15,14 @@ _datos = OrderedDict()
 
 def ejecutar(ruta, url, funcion, *args):
     inicio = monotonic()
-    clave = (ruta, "catalogos" if ruta == "buscar" else "desconocido")
+    clave = (ruta, "catalogos" if ruta in ("buscar", "buscar_catalogo") else "desconocido")
     exito = False
     try:
         def procesar():
             if not _cupos.acquire(timeout=1):
                 raise HTTPException(429, "Servidor ocupado", headers={"Retry-After": "5"})
             try:
-                dominio = "catalogos" if ruta == "buscar" else resolver(url)[0].hostname
+                dominio = "catalogos" if ruta in ("buscar", "buscar_catalogo") else resolver(url)[0].hostname
                 return (ruta, dominio), funcion(url, *args)
             finally:
                 _cupos.release()
