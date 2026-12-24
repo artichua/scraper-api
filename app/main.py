@@ -22,9 +22,20 @@ async def lifespan(app):
 
 app = FastAPI(title="AI Scraper", version="6.0", lifespan=lifespan)
 
+DEFAULT_ORIGINS = (
+    "http://localhost:5173,http://localhost:3000,"
+    "https://entrelineas-lectura-gera.urbanjay7.chatgpt.site"
+)
+
+
+def cors_origins():
+    raw = os.getenv("CORS_ORIGINS", DEFAULT_ORIGINS)
+    return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:3000").split(","),
+    allow_origins=cors_origins(),
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
     expose_headers=["Retry-After"],
