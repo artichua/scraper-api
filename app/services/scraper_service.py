@@ -219,9 +219,15 @@ class ScraperInteligente:
     def _extraer_capitulos_soup(self, soup: BeautifulSoup, url: str, sitio: SitioAprendido) -> List[Dict]:
         capitulos = []
         contenedores = soup.select(".mw-parser-output, .chapter-list, #list-chapter, .listing-chapters_wrap, .wp-manga-chapter-list, #chapters")
-        raiz = max(contenedores, key=lambda tag: len(tag.select("a[href]")), default=None)
-        for a in (raiz or soup).select("a[href]"):
-            href = a["href"].strip()
+        raiz = max(
+            contenedores,
+            key=lambda tag: len(tag.select("a[href], [data-href], [data-url]")),
+            default=None,
+        )
+        for a in (raiz or soup).select("a[href], [data-href], [data-url]"):
+            href = (
+                a.get("href") or a.get("data-href") or a.get("data-url") or ""
+            ).strip()
             texto = a.get_text(" ", strip=True) or a.get("title") or a.get("aria-label")
             if not href or not texto or href.startswith("#") or a.find_parent(["nav", "footer"]):
                 continue
@@ -286,7 +292,22 @@ class ScraperInteligente:
         actual = urlsplit(url_actual)
 
         def valida(enlace):
-            href = enlace.get("href") if enlace else None
+            if not enlace:
+                return None
+            href = (
+                enlace.get("href")
+                or enlace.get("data-href")
+                or enlace.get("data-url")
+                or enlace.get("data-next-url")
+            )
+            if not href:
+                page = enlace.get("data-page") or enlace.get("data-next-page")
+                if page and str(page).isdigit():
+                    from urllib.parse import parse_qsl, urlencode, urlunsplit
+                    query = dict(parse_qsl(actual.query, keep_blank_values=True))
+                    query["page"] = str(page)
+                    href = urlunsplit((actual.scheme, actual.netloc, actual.path,
+                                       urlencode(query), ""))
             if not href:
                 return None
             destino = urlsplit(urljoin(base, href))
@@ -296,7 +317,8 @@ class ScraperInteligente:
 
         enlace = soup.select_one(
             'a[rel~=next][href], link[rel~=next][href], '
-            'a.next[href], a.next-page[href], a.pagination-next[href]'
+            'a.next[href], a.next-page[href], a.pagination-next[href], '
+            '[data-next-url], [data-next-page], [data-page][class*="next" i]'
         )
         siguiente = valida(enlace)
         if siguiente:
@@ -440,8 +462,11 @@ class ScraperInteligente:
                     nuevos += 1
 
                 logger.info(f"webnovel: {nuevos} capítulos en página {pagina}")
-                if nuevos < 100:
-                    # Última página (menos de pageSize resultados)
+                if len(items) < 100:
+                    # Última página (menos de pageSize resultados). Se usa el
+                    # tamaño recibido y no ``nuevos`` porque algunas APIs
+                    # repiten elementos entre páginas y eso no debe cortar
+                    # capítulos válidos posteriores.
                     break
 
             except Exception as e:

@@ -156,3 +156,26 @@ class PruebasScraper(TestCase):
             soup, "https://example.org/lista/1", SitioAprendido("example.org")
         )
         self.assertEqual(siguiente, "https://example.org/lista/2")
+
+    def test_paginacion_lazy_con_data_url_y_capitulos_data_href(self):
+        pagina_uno = """
+        <div class="chapter-list">
+          <div data-href="/c/1">Capítulo 1</div>
+          <div data-url="/c/2">Capítulo 2</div>
+        </div>
+        <button class="next-page" data-next-url="/libro?page=2">Siguiente</button>
+        """
+        pagina_dos = """
+        <div class="chapter-list"><a href="/c/3">Capítulo 3</a></div>
+        """
+        with patch("app.services.scraper_service.obtener_html", return_value=pagina_dos) as descarga:
+            resultado = self.scraper._extraer_con_conocimiento(
+                "https://example.org/libro", SitioAprendido("example.org"), 3,
+                html_inicial=pagina_uno,
+            )
+        self.assertEqual(resultado["total"], 3)
+        self.assertEqual([c["url"] for c in resultado["capitulos"]], [
+            "https://example.org/c/1", "https://example.org/c/2",
+            "https://example.org/c/3",
+        ])
+        descarga.assert_called_once()

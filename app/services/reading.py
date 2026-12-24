@@ -17,13 +17,35 @@ def _base(url):
 
 def continuacion(soup, actual):
     origen = urlsplit(actual)
-    for a in soup.select('a[href], link[rel~=next][href]'):
+    for a in soup.select(
+        'a[href], link[rel~=next][href], [data-next-url], [data-next-page], '
+        '[data-page][class*="next" i]'
+    ):
         texto = (a.get("aria-label") or a.get_text(" ", strip=True)).lower()
-        if not ("next" in a.get("rel", []) or re.search(r"next page|página siguiente|siguiente página|siguiente|›|»", texto)):
+        has_data_next = any(
+            a.get(key) for key in ("data-next-url", "data-next-page")
+        )
+        if not (
+            has_data_next
+            or "next" in a.get("rel", [])
+            or re.search(r"next page|página siguiente|siguiente página|siguiente|›|»", texto)
+        ):
             continue
         if re.search(r"cap[ií]tulo|chapter|episode", texto):
             continue
-        url = urldefrag(urljoin(actual, a["href"])).url
+        href = a.get("href") or a.get("data-url") or a.get("data-next-url")
+        if not href:
+            page = a.get("data-page") or a.get("data-next-page")
+            if page and str(page).isdigit():
+                from urllib.parse import parse_qsl, urlencode, urlunsplit
+                current = urlsplit(actual)
+                query = dict(parse_qsl(current.query, keep_blank_values=True))
+                query["page"] = str(page)
+                href = urlunsplit((current.scheme, current.netloc, current.path,
+                                   urlencode(query), ""))
+        if not href:
+            continue
+        url = urldefrag(urljoin(actual, href)).url
         destino = urlsplit(url)
         if (destino.scheme, destino.netloc) != (origen.scheme, origen.netloc):
             continue
