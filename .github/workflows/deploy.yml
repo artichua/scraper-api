@@ -28,22 +28,6 @@ jobs:
           push: true
           tags: ${{ secrets.DOCKER_USERNAME }}/scraper-api:latest
 
-      # 4. Desplegar en el servidor (vía SSH)
-      - name: Deploy en servidor
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USER }}
-          key: ${{ secrets.SERVER_SSH_KEY }}
-          script: |
-            docker pull ${{ secrets.DOCKER_USERNAME }}/scraper-api:latest
-            docker stop scraper-api || true
-            docker rm scraper-api || true
-            docker run -d \
-              --name scraper-api \
-              --restart always \
-              -v scraper-datos:/datos \
-              -e CONOCIMIENTO_DB=/datos/sitios.sqlite3 \
-              -p 8000:8000 \
-              ${{ secrets.DOCKER_USERNAME }}/scraper-api:latest
-            echo "Deploy completado"
+      # Render despliega directamente desde GitHub. El antiguo despliegue por
+      # SSH se eliminó porque dependía de SERVER_HOST/SERVER_SSH_KEY que ya no
+      # se usan y hacía fallar el workflow después de subir la imagen.
