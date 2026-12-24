@@ -138,6 +138,7 @@ Para ejecutar el mismo lote en segundo plano, envía el JSON a `POST /trabajos` 
 
 - Las rutas del extractor admiten el prefijo `/api/v1` y mantienen las rutas originales. `GET /health` permite comprobar el proceso sin consultar fuentes externas. Las respuestas de al menos 1024 bytes admiten gzip.
 - Configura `API_KEY` para exigir `X-API-Key` en las rutas del extractor. Si se omite, siguen abiertas. La comprobación de salud es pública. Mantén las claves en el servidor y usa HTTPS. Los diagnósticos también requieren `X-Admin-Key`.
+- Para una app privada distribuida como APK puedes activar `PUBLIC_APP=true`. Esto desactiva la API_KEY para la aplicación y conserva el límite por IP de `SOLICITUDES_MINUTO`. No incrustes claves dentro del APK.
 - `SOLICITUDES_MINUTO` limita las solicitudes por dirección IP y proceso (120 por defecto). Tras un proxy configura los remitentes de confianza. Se espera hasta un segundo para obtener uno de los cuatro cupos de extracción. Al saturarse, se devuelve 429 con `Retry-After`.
 - Cada proceso admite dos descargas concurrentes por host. Reintenta una vez ante errores temporales de transporte y HTTP 502, 503 o 504 sin `Retry-After`. Las respuestas 429 se respetan.
 - Para una prueba reproducible en la máquina local, ejecuta `PYTHONPATH=. python -B tests/load_local.py`. Usa Uvicorn en 127.0.0.1 con descargas simuladas y mide 96 peticiones con 12 clientes. La velocidad de los proveedores reales afecta al rendimiento en producción.

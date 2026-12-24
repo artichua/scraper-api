@@ -27,6 +27,12 @@ async def acceso(request: Request, x_api_key: str = Header(default="")):
         _clientes.move_to_end(ip)
         if len(_clientes) > 10000:
             _clientes.popitem(last=False)
-    clave = os.getenv("API_KEY")
+    # La app privada puede usar el modo público limitado por IP. La API_KEY
+    # sigue disponible para instalaciones que necesiten protección adicional.
+    clave = (
+        os.getenv("API_KEY")
+        if os.getenv("PUBLIC_APP", "false").lower() != "true"
+        else None
+    )
     if clave and not secrets.compare_digest(clave.encode(), x_api_key.encode()):
         raise HTTPException(401, "Clave de API inválida")

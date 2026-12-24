@@ -134,6 +134,10 @@ class Api(IsolatedAsyncioTestCase):
             self.assertEqual((await consultar("/fuentes"))[0], 200)
             self.assertEqual((await consultar("/fuentes"))[0], 429)
 
+    async def test_modo_publico_limitado(self):
+        with patch.dict("os.environ", API_KEY="abc", PUBLIC_APP="true"):
+            self.assertEqual((await consultar("/fuentes"))[0], 200)
+
     @patch("app.services.scraper_service.obtener_html")
     async def test_estructurado(self, cargar):
         cargar.return_value = ('<article><h2>El bosque</h2><p>Un <em>día</em> de lluvia. ' +
