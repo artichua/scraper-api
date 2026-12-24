@@ -27,7 +27,34 @@ BASURA_RE = [re.compile(p, re.IGNORECASE) for p in [
     r"contribution guide", r"report issues on our discord",
     r"connect with the community", r"join discord", r"how to format text",
     r"read this first before doing anything"
+    ,r"(?:cap[ií]tulo|chapter|episodio|episode)\s+(?:anterior|previo|siguiente|next)"
+    ,r"(?:[íi]ndice|index|table\s+of\s+contents)\s+(?:anterior|previo|del\s+cap[ií]tulo|de\s+cap[ií]tulos)?"
+    ,r"(?:deja|dejen|leave)\s+(?:un\s+)?comentario"
+    ,r"(?:navegaci[oó]n|navigation)\s+(?:del\s+cap[ií]tulo|de\s+cap[ií]tulos)?"
+    ,r"(?:cap[ií]tulos|chapters)\s+(?:anteriores|previos|siguientes)"
 ]]
+
+# Estos nombres suelen envolver elementos de la plantilla. Se eliminan antes
+# de escoger el contenedor para evitar que sus enlaces entren en el capítulo.
+BASURA_CONTENEDOR_RE = re.compile(
+    r"(?:comment|coment|disqus|navigation|nav|pager|pagination|"
+    r"previous|prev|next|indice|índice|index|toc|table.of.contents|"
+    r"related|recomend|share|social|breadcrumb|sidebar|advert|ads?|"
+    r"sponsor|cookie|login|register|footer|header|menu|toolbar)", re.I
+)
+
+
+def es_contenedor_basura(tag) -> bool:
+    """Indica si un nodo pertenece claramente a la plantilla de navegación."""
+    if not getattr(tag, "name", None):
+        return False
+    identidad = " ".join([
+        str(tag.get("id", "")),
+        " ".join(tag.get("class", [])),
+        str(tag.get("role", "")),
+        str(tag.get("aria-label", "")),
+    ])
+    return bool(BASURA_CONTENEDOR_RE.search(identidad))
 
 SELECTORES_GENERICOS = [
     "div.prose", "div.chapter-content", "div#chapter-content",

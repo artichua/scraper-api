@@ -92,3 +92,21 @@ class Extraccion(TestCase):
         datos = leer_paginas("https://example.org/obra", lambda _: html, 1)
         self.assertEqual(datos["acceso"], "libre")
         self.assertIn("Texto real", datos["contenido"])
+
+    def test_quita_navegacion_indice_y_comentarios_del_capitulo(self):
+        html = """
+        <article class="entry-content">
+          <div class="chapter-index">Índice anterior · Capítulo 3 · Siguiente</div>
+          <p>La protagonista abrió la puerta y entró en la casa. La lluvia golpeaba las ventanas mientras buscaba una luz en el pasillo.</p>
+          <div id="comments"><p>Deja un comentario</p><p>Este sitio está genial</p></div>
+          <div class="share-social">Compartir en redes</div>
+          <p><a href="/previous">Capítulo anterior</a> ·
+             <a href="/next">Siguiente capítulo</a></p>
+        </article>
+        """
+        datos = leer_paginas("https://example.org/capitulo-4", lambda _: html, 1)
+        self.assertEqual(datos["acceso"], "libre")
+        self.assertEqual(datos["contenido"],
+                         "La protagonista abrió la puerta y entró en la casa. La lluvia golpeaba las ventanas mientras buscaba una luz en el pasillo.")
+        self.assertNotIn("comentario", datos["contenido"].lower())
+        self.assertNotIn("índice", datos["contenido"].lower())

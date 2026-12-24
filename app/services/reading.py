@@ -4,7 +4,7 @@ from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 from app.utils.language import idioma
-from app.utils.text_parser import encontrar_mejor_contenedor_texto
+from app.utils.text_parser import encontrar_mejor_contenedor_texto, es_contenedor_basura
 from app.services.content import bloques_de, completar, texto_de
 
 
@@ -54,10 +54,14 @@ def leer_paginas(url, descargar, limite):
         siguiente = continuacion(soup, actual)
         if not lang and soup.html:
             lang = soup.html.get("lang")
-        for tag in soup.select("script,style,nav,header,footer,aside,.comments,#comments,.sidebar,"
-                               ".navigation,#navigation,.footer,.header,.menu,.top-bar,.pagination,"
-                               ".mw-editsection,.noprint,.pagenum,.ws-noexport,a[rel~=next]"):
+        for tag in soup.find_all(es_contenedor_basura):
             tag.decompose()
+        for tag in soup.select("script,style,noscript,nav,header,footer,aside,"
+                               ".comments,#comments,.sidebar,.navigation,#navigation,"
+                               ".footer,.header,.menu,.top-bar,.pagination,.mw-editsection,"
+                               ".noprint,.pagenum,.ws-noexport,a[rel~=next]"):
+            if getattr(tag, "parent", None):
+                tag.decompose()
         candidatos = soup.select(".mw-parser-output, .reading-content, #chapter-content, "
                                    ".chapter-content, .chapter-body, .chapter-inner, [itemprop=articleBody], "
                                    ".text-left .cha-words, .entry-content, #chr-content, .noveltext")
