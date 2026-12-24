@@ -110,3 +110,17 @@ class Extraccion(TestCase):
                          "La protagonista abrió la puerta y entró en la casa. La lluvia golpeaba las ventanas mientras buscaba una luz en el pasillo.")
         self.assertNotIn("comentario", datos["contenido"].lower())
         self.assertNotIn("índice", datos["contenido"].lower())
+
+    def test_no_borra_body_por_clase_editable(self):
+        html = """
+        <html class="vector-feature-language-in-header-enabled">
+        <body class="mediawiki mw-editable">
+          <main><article class="mw-parser-output">
+            <p>La protagonista cruzó el bosque y encontró la casa. La noche estaba tranquila y el camino seguía entre los árboles.</p>
+          </article></main>
+        </body>
+        </html>
+        """
+        datos = leer_paginas("https://example.org/capitulo", lambda _: html, 1)
+        self.assertEqual(datos["acceso"], "libre")
+        self.assertIn("cruzó el bosque", datos["contenido"])

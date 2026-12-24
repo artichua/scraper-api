@@ -36,17 +36,24 @@ BASURA_RE = [re.compile(p, re.IGNORECASE) for p in [
 
 # Estos nombres suelen envolver elementos de la plantilla. Se eliminan antes
 # de escoger el contenedor para evitar que sus enlaces entren en el capítulo.
+# Las coincidencias deben ser palabras completas. Buscar ``ad`` sin límites
+# también coincide con clases legítimas como ``mw-editable`` y puede borrar
+# todo el body antes de seleccionar el texto del capítulo.
 BASURA_CONTENEDOR_RE = re.compile(
-    r"(?:comment|coment|disqus|navigation|nav|pager|pagination|"
+    r"\b(?:comment|coment|disqus|navigation|nav|pager|pagination|"
     r"previous|prev|next|indice|índice|index|toc|table.of.contents|"
     r"related|recomend|share|social|breadcrumb|sidebar|advert|ads?|"
-    r"sponsor|cookie|login|register|footer|header|menu|toolbar)", re.I
+    r"sponsor|cookie|login|register|footer|header|menu|toolbar)\b", re.I
 )
 
 
 def es_contenedor_basura(tag) -> bool:
     """Indica si un nodo pertenece claramente a la plantilla de navegación."""
     if not getattr(tag, "name", None):
+        return False
+    # Nunca elimines la raíz del documento: las clases del <html> de algunos
+    # CMS contienen palabras como ``header`` aunque el contenido sea válido.
+    if tag.name in {"html", "body"}:
         return False
     identidad = " ".join([
         str(tag.get("id", "")),
