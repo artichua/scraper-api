@@ -9,6 +9,52 @@ from app.utils.network import descargar, AGENTE
 from app.utils.language import idioma
 
 
+# Keep the categories predictable for the app.  We only normalize genres that
+# the page explicitly exposes; we do not guess a genre from the chapter text.
+_GENRE_ALIASES = {
+    "horror": "Terror",
+    "terror": "Terror",
+    "thriller": "Suspenso",
+    "suspense": "Suspenso",
+    "suspenso": "Suspenso",
+    "mystery": "Misterio",
+    "misterio": "Misterio",
+    "romance": "Romance",
+    "love": "Romance",
+    "fantasy": "Fantasía",
+    "fantasia": "Fantasía",
+    "fantasía": "Fantasía",
+    "science fiction": "Ciencia ficción",
+    "sci fi": "Ciencia ficción",
+    "ciencia ficcion": "Ciencia ficción",
+    "ciencia ficción": "Ciencia ficción",
+    "adventure": "Aventura",
+    "aventura": "Aventura",
+    "action": "Acción",
+    "accion": "Acción",
+    "acción": "Acción",
+    "drama": "Drama",
+    "comedy": "Comedia",
+    "comedia": "Comedia",
+    "historical": "Histórico",
+    "historico": "Histórico",
+    "histórico": "Histórico",
+    "school life": "Escolar",
+    "escolar": "Escolar",
+}
+
+
+def normalizar_generos(valores):
+    generos = []
+    for valor in valores:
+        for item in re.split(r"[,;/|]", str(valor)):
+            nombre = re.sub(r"\s+", " ", item).strip()
+            if not nombre:
+                continue
+            generos.append(_GENRE_ALIASES.get(nombre.casefold(), nombre))
+    return list(dict.fromkeys(generos))
+
+
 def ficha(url):
     html = obtener_html(url)
     if not html:
@@ -86,7 +132,7 @@ def ficha(url):
         "autor": ", ".join(autor) or None,
         "portada": portada,
         "sinopsis": resumen,
-        "generos": list(dict.fromkeys(g.strip() for valor in generos for g in re.split("[,;]", valor) if g.strip())),
+        "generos": normalizar_generos(generos),
         "idioma": idioma(muestra, declarado) or idioma("", soup.html and soup.html.get("lang")),
         "estado": estado,
         "total_capitulos": int(total) if re.fullmatch(r"[0-9]{1,9}", total) else None,
