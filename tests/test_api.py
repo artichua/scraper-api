@@ -73,21 +73,6 @@ class Api(IsolatedAsyncioTestCase):
             _, metricas = await consultar("/metricas", admin="prueba")
         self.assertTrue(any(m["ruta"] == "leer" and m["exitos"] for m in metricas))
 
-    @patch("app.services.scraper_service.obtener_html")
-    async def test_lectura_de_comic_con_imagenes(self, html):
-        html.return_value = """
-        <div class="chapter-images">
-          <img data-src="/pagina-01.jpg" alt="Página 1">
-          <img data-src="/pagina-02.jpg" alt="Página 2">
-        </div>
-        """
-        estado, datos = await consultar("/leer", url="https://1.1.1.1/comic/1")
-        self.assertEqual((estado, datos["acceso"]), (200, "libre"))
-        self.assertEqual(datos["imagenes"], [
-            "https://1.1.1.1/pagina-01.jpg",
-            "https://1.1.1.1/pagina-02.jpg",
-        ])
-
     def test_contrato_extractor(self):
         rutas = app.openapi()["paths"]
         self.assertEqual(set(rutas), {"/", "/buscar", "/buscar/pagina", "/novela", "/capitulos/inteligente",

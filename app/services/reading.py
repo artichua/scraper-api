@@ -86,19 +86,10 @@ def leer_paginas(url, descargar, limite):
                 tag.decompose()
         candidatos = soup.select(".mw-parser-output, .reading-content, #chapter-content, "
                                    ".chapter-content, .chapter-body, .chapter-inner, [itemprop=articleBody], "
-                                   ".text-left .cha-words, .entry-content, #chr-content, .noveltext, "
-                                   ".comic-content, .manga-content, .chapter-images, "
-                                   ".wp-manga-chapter-img, .page-break")
+                                   ".text-left .cha-words, .entry-content, #chr-content, .noveltext")
         elemento = max(candidatos, key=lambda tag: len(tag.get_text(strip=True)), default=None)
         if not elemento:
             elemento = encontrar_mejor_contenedor_texto(soup) or soup.select_one("article, main")
-        if not elemento:
-            posibles_imagenes = soup.find_all(["div", "section", "article", "main"])
-            elemento = max(
-                posibles_imagenes,
-                key=lambda tag: len(tag.select("img[src], img[data-src], img[data-original]")),
-                default=None,
-            )
         nuevos = bloques_de(elemento, actual) if elemento else []
         cuerpo = texto_de(nuevos)
         if not cuerpo and nuevos:
@@ -110,8 +101,7 @@ def leer_paginas(url, descargar, limite):
         bloques.extend(nuevos)
         actual = siguiente
     contenido = "\n\n".join(partes)
-    tiene_imagenes = any(b["tipo"] == "imagen" for b in bloques)
-    if len(contenido) <= 100 and not tiene_imagenes:
+    if len(contenido) <= 100:
         return completar({"url": url, "acceso": "bloqueado", "mensaje": aviso or "Texto insuficiente"},
                          [b for b in bloques if b["tipo"] == "imagen"])
     return completar({"url": url, "acceso": "libre", "contenido": contenido, "idioma": idioma(contenido) or idioma("", lang),
